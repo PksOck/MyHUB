@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "syncUrl": "",
+  "apps": [
+    {
+      "id": "posestvo-prod",
+      "name": "POSESTVO",
+      "url": "https://posestvo.example.com",
+      "hostType": "WEB",
+      "environment": "PROD",
+      "iconKey": "home",
+      "colorHex": "#10B981",
+      "note": "cPanel",
+      "openExternalBrowser": false,
+      "favorite": true
+    },
+    {
+      "id": "warehub-prod",
+      "name": "WareHub",
+      "url": "https://warehub.example.com",
+      "hostType": "WEB",
+      "environment": "PROD",
+      "iconKey": "warehouse",
+      "colorHex": "#38BDF8",
+      "note": "cPanel",
+      "openExternalBrowser": false,
+      "favorite": true
+    },
+    {
+      "id": "centsmart-prod",
+      "name": "CentSmart",
+      "url": "http://truenas:8082",
+      "hostType": "TRUENAS",
+      "environment": "PROD",
+      "iconKey": "wallet",
+      "colorHex": "#8B5CF6",
+      "note": "TrueNAS MagicDNS",
+      "openExternalBrowser": false,
+      "favorite": true
+    },
+    {
+      "id": "autotrading-prod",
+      "name": "Autotrading",
+      "url": "http://truenas:3000",
+      "hostType": "TRUENAS",
+      "environment": "PROD",
+      "iconKey": "chart",
+      "colorHex": "#F59E0B",
+      "note": "TrueNAS MagicDNS",
+      "openExternalBrowser": false,
+      "favorite": true
+    },
+    {
+      "id": "stopnice-dev",
+      "name": "Stopnice Konfigurator",
+      "url": "http://pc:5173",
+      "hostType": "PC",
+      "environment": "DEV",
+      "iconKey": "stairs",
+      "colorHex": "#EC4899",
+      "note": "PC MagicDNS • Vite dev",
+      "openExternalBrowser": false,
+      "favorite": false
+    }
+  ]
+}
