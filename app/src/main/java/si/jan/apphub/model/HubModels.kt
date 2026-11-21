@@ -13,9 +13,16 @@ enum class HostType(val label: String, val shortLabel: String, val requiresTails
 
 @Serializable
 enum class AppEnvironment(val label: String) {
-    PROD("PROD"),
-    DEV("DEV"),
-    NONE("")
+    PROD("Produkcija"),
+    DEV("Razvoj"),
+    NONE("Nerazvrščeno")
+}
+
+@Serializable
+enum class ThemePreference(val label: String) {
+    AUTO("Samodejno"),
+    BOTANICAL_LINEN("Botanical Linen"),
+    MIDNIGHT_SLATE("Midnight Slate")
 }
 
 @Serializable
@@ -24,7 +31,7 @@ data class HubApp(
     val name: String,
     val url: String,
     val hostType: HostType = HostType.WEB,
-    val environment: AppEnvironment = AppEnvironment.NONE,
+    val environment: AppEnvironment = AppEnvironment.PROD,
     val iconKey: String = "globe",
     val colorHex: String = "#38BDF8",
     val note: String = "",
@@ -36,6 +43,7 @@ data class HubApp(
 data class HubConfig(
     val version: Int = 1,
     val syncUrl: String = "",
+    val theme: ThemePreference = ThemePreference.AUTO,
     val apps: List<HubApp> = emptyList()
 )
 
@@ -44,10 +52,12 @@ sealed interface ProbeStatus {
     data object Checking : ProbeStatus
     data class Online(
         val latencyMs: Long,
-        val httpCode: Int = 200,
-        val selfSigned: Boolean = false
+        val httpCode: Int = 200
     ) : ProbeStatus
-    data class Offline(val reason: String) : ProbeStatus
+    data class Offline(
+        val reason: String,
+        val isTlsError: Boolean = false
+    ) : ProbeStatus
 }
 
 object HubLogic {
@@ -91,7 +101,32 @@ object HubLogic {
         }
     }
 
-    fun isHttpCodeOnline(code: Int): Boolean = code in 100..499
+    /**
+     * 200..399 (OK / redirects to login) and 401/403 (auth required) mean the configured entry URL is live.
+     * 404 (wrong path) and 5xx (broken upstream/gateway) are treated as Offline.
+     */
+    fun isHttpCodeOnline(code: Int): Boolean =
+        code in 200..399 || code == 401 || code == 403
+
+    /**
+     * Generates a clean typographic 2-character monogram (upright first letter + italic second letter)
+     * for apps without a fetched PWA icon. Properly handles Slovenian diacritics (Č, Š, Ž).
+     */
+    fun monogramFor(name: String): Pair<String, String> {
+        val cleaned = name.trim()
+        if (cleaned.isEmpty()) return "M" to "h"
+        val words = cleaned.split(Regex("\\s+")).filter { it.isNotBlank() }
+        return if (words.size >= 2) {
+            val first = words[0].first().uppercase()
+            val second = words[1].first().lowercase()
+            first to second
+        } else {
+            val w = words[0]
+            val first = w.first().uppercase()
+            val second = if (w.length > 1) w[1].lowercase() else ""
+            first to second
+        }
+    }
 
     fun filterApps(
         apps: List<HubApp>,
@@ -100,19 +135,17 @@ object HubLogic {
         query: String
     ): List<HubApp> {
         val q = query.trim().lowercase()
-        return apps
-            .filter { app ->
-                val matchesHost = hostFilter == null || app.hostType == hostFilter
-                val matchesEnv = envFilter == null || app.environment == envFilter
-                val matchesQuery = q.isEmpty() ||
-                    app.name.lowercase().contains(q) ||
-                    app.url.lowercase().contains(q) ||
-                    app.note.lowercase().contains(q) ||
-                    app.hostType.label.lowercase().contains(q) ||
-                    app.environment.label.lowercase().contains(q)
-                matchesHost && matchesEnv && matchesQuery
-            }
-            .sortedByDescending { it.favorite }
+        return apps.filter { app ->
+            val matchesHost = hostFilter == null || app.hostType == hostFilter
+            val matchesEnv = envFilter == null || app.environment == envFilter
+            val matchesQuery = q.isEmpty() ||
+                app.name.lowercase().contains(q) ||
+                app.url.lowercase().contains(q) ||
+                app.note.lowercase().contains(q) ||
+                app.hostType.label.lowercase().contains(q) ||
+                app.environment.label.lowercase().contains(q)
+            matchesHost && matchesEnv && matchesQuery
+        }
     }
 }
 
@@ -124,10 +157,7 @@ object StarterApps {
             url = "https://posestvo.example.com",
             hostType = HostType.WEB,
             environment = AppEnvironment.PROD,
-            iconKey = "home",
-            colorHex = "#10B981",
-            note = "cPanel • Zamenjaj z realnim URL",
-            favorite = true
+            note = "cPanel"
         ),
         HubApp(
             id = "warehub-prod",
@@ -135,10 +165,7 @@ object StarterApps {
             url = "https://warehub.example.com",
             hostType = HostType.WEB,
             environment = AppEnvironment.PROD,
-            iconKey = "warehouse",
-            colorHex = "#38BDF8",
-            note = "cPanel • Zamenjaj z realnim URL",
-            favorite = true
+            note = "cPanel"
         ),
         HubApp(
             id = "centsmart-prod",
@@ -146,10 +173,7 @@ object StarterApps {
             url = "http://truenas:8082",
             hostType = HostType.TRUENAS,
             environment = AppEnvironment.PROD,
-            iconKey = "wallet",
-            colorHex = "#8B5CF6",
-            note = "TrueNAS MagicDNS",
-            favorite = true
+            note = "TrueNAS MagicDNS"
         ),
         HubApp(
             id = "autotrading-prod",
@@ -157,10 +181,7 @@ object StarterApps {
             url = "http://truenas:3000",
             hostType = HostType.TRUENAS,
             environment = AppEnvironment.PROD,
-            iconKey = "chart",
-            colorHex = "#F59E0B",
-            note = "TrueNAS MagicDNS",
-            favorite = true
+            note = "TrueNAS MagicDNS"
         ),
         HubApp(
             id = "stopnice-dev",
@@ -168,9 +189,7 @@ object StarterApps {
             url = "http://pc:5173",
             hostType = HostType.PC,
             environment = AppEnvironment.DEV,
-            iconKey = "stairs",
-            colorHex = "#EC4899",
-            note = "PC MagicDNS • Vite dev"
+            note = "PC MagicDNS"
         ),
         HubApp(
             id = "posestvo-dev",
@@ -178,9 +197,7 @@ object StarterApps {
             url = "http://pc:8000",
             hostType = HostType.PC,
             environment = AppEnvironment.DEV,
-            iconKey = "home",
-            colorHex = "#14B8A6",
-            note = "PC MagicDNS • Lokalni dev"
+            note = "PC MagicDNS"
         ),
         HubApp(
             id = "warehub-dev",
@@ -188,9 +205,7 @@ object StarterApps {
             url = "http://truenas:8081",
             hostType = HostType.TRUENAS,
             environment = AppEnvironment.DEV,
-            iconKey = "warehouse",
-            colorHex = "#0EA5E9",
-            note = "TrueNAS MagicDNS • Test"
+            note = "TrueNAS MagicDNS"
         )
     )
 }

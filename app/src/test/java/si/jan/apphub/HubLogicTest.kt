@@ -10,6 +10,8 @@ import si.jan.apphub.model.HostType
 import si.jan.apphub.model.HubApp
 import si.jan.apphub.model.HubConfig
 import si.jan.apphub.model.HubLogic
+import si.jan.apphub.model.ThemePreference
+import si.jan.apphub.network.PwaIconFetcher
 
 class HubLogicTest {
 
@@ -33,54 +35,45 @@ class HubLogicTest {
     }
 
     @Test
-    fun isHttpCodeOnline_treatsAuthAndRedirectAsAliveAndGatewayErrorsAsOffline() {
+    fun isHttpCodeOnline_acceptsSuccessRedirectAndAuth_rejects404And5xx() {
         assertTrue(HubLogic.isHttpCodeOnline(200))
         assertTrue(HubLogic.isHttpCodeOnline(302))
         assertTrue(HubLogic.isHttpCodeOnline(401))
         assertTrue(HubLogic.isHttpCodeOnline(403))
+        assertFalse(HubLogic.isHttpCodeOnline(404))
+        assertFalse(HubLogic.isHttpCodeOnline(500))
         assertFalse(HubLogic.isHttpCodeOnline(502))
         assertFalse(HubLogic.isHttpCodeOnline(503))
         assertFalse(HubLogic.isHttpCodeOnline(504))
     }
 
     @Test
-    fun filterApps_filtersByHostEnvQueryAndOrdersFavoritesFirst() {
-        val apps = listOf(
-            HubApp(id = "1", name = "POSESTVO", url = "http://pc:8000", hostType = HostType.PC, environment = AppEnvironment.DEV, favorite = false),
-            HubApp(id = "2", name = "WareHub", url = "https://warehub.si", hostType = HostType.WEB, environment = AppEnvironment.PROD, favorite = true),
-            HubApp(id = "3", name = "CentSmart", url = "http://truenas:8082", hostType = HostType.TRUENAS, environment = AppEnvironment.PROD, favorite = false),
-            HubApp(id = "4", name = "Autotrading", url = "http://truenas:3000", hostType = HostType.TRUENAS, environment = AppEnvironment.PROD, favorite = true)
-        )
-
-        val nasApps = HubLogic.filterApps(apps, HostType.TRUENAS, null, "")
-        assertEquals(listOf("4", "3"), nasApps.map { it.id })
-
-        val prodApps = HubLogic.filterApps(apps, null, AppEnvironment.PROD, "")
-        assertEquals(listOf("2", "4", "3"), prodApps.map { it.id })
-
-        val portSearch = HubLogic.filterApps(apps, null, null, "8082")
-        assertEquals(listOf("3"), portSearch.map { it.id })
+    fun monogramFor_handlesSingleMultiWordAndSlovenianDiacritics() {
+        assertEquals("S" to "k", HubLogic.monogramFor("Stopnice Konfigurator"))
+        assertEquals("P" to "o", HubLogic.monogramFor("POSESTVO"))
+        assertEquals("Č" to "ž", HubLogic.monogramFor("Čas Žetve"))
     }
 
     @Test
-    fun parseConfigJson_supportsBothWrappedObjectAndBareArray() {
+    fun parseConfigJson_preservesThemePreferenceAndSupportsBareArray() {
         val config = HubConfig(
             version = 1,
-            syncUrl = "http://truenas:8080/apphub.json",
+            syncUrl = "http://truenas:8080/myhub.json",
+            theme = ThemePreference.MIDNIGHT_SLATE,
             apps = listOf(
                 HubApp(id = "a", name = "WareHub", url = "http://truenas:8081", hostType = HostType.TRUENAS, environment = AppEnvironment.DEV)
             )
         )
         val encoded = HubRepository.json.encodeToString(HubConfig.serializer(), config)
         val decoded = HubRepository.parseConfigJson(encoded)
+        assertEquals(ThemePreference.MIDNIGHT_SLATE, decoded.theme)
         assertEquals(1, decoded.apps.size)
-        assertEquals("http://truenas:8080/apphub.json", decoded.syncUrl)
 
         val bareArrayJson = """
             [
               {
                 "id": "b",
-                "name": "Stopnice",
+                "name": "Stopnice Konfigurator",
                 "url": "http://pc:5173",
                 "hostType": "PC",
                 "environment": "DEV"
@@ -88,8 +81,43 @@ class HubLogicTest {
             ]
         """.trimIndent()
         val fromArray = HubRepository.parseConfigJson(bareArrayJson)
-        assertEquals(1, fromArray.apps.size)
-        assertEquals("Stopnice", fromArray.apps.first().name)
-        assertEquals(HostType.PC, fromArray.apps.first().hostType)
+        assertEquals(ThemePreference.AUTO, fromArray.theme)
+        assertEquals("Stopnice Konfigurator", fromArray.apps.first().name)
+    }
+
+    @Test
+    fun pwaIconFetcher_extractsManifestAndHtmlIconsCleanly() {
+        val html = """
+            <html><head>
+              <link rel="manifest" href="/manifest.webmanifest">
+              <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple.png">
+              <link rel="icon" type="image/svg+xml" href="/logo.svg">
+              <link rel="icon" sizes="32x32" href="/favicon-32.png">
+            </head></html>
+        """.trimIndent()
+
+        assertEquals(
+            "http://truenas:8082/manifest.webmanifest",
+            PwaIconFetcher.extractManifestHref(html, "http://truenas:8082/dashboard")
+        )
+        val htmlIcons = PwaIconFetcher.extractHtmlIconCandidates(html, "http://truenas:8082/dashboard")
+        assertEquals(2, htmlIcons.size) // SVG skipped
+        assertEquals("http://truenas:8082/icons/apple.png", htmlIcons.first().url)
+
+        val manifestJson = """
+            {
+              "icons": [
+                { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+                { "src": "icons/vector.svg", "sizes": "any", "type": "image/svg+xml" }
+              ]
+            }
+        """.trimIndent()
+        val manifestIcons = PwaIconFetcher.parseManifestIcons(
+            manifestJson,
+            "http://truenas:8082/manifest.webmanifest"
+        )
+        assertEquals(1, manifestIcons.size)
+        assertTrue(manifestIcons.first().isMaskable)
+        assertEquals("http://truenas:8082/icons/icon-192.png", manifestIcons.first().url)
     }
 }

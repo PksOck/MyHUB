@@ -38,7 +38,7 @@ class HealthChecker {
             val headReq = Request.Builder()
                 .url(url)
                 .head()
-                .header("User-Agent", "AppHub-Android/1.0")
+                .header("User-Agent", "MyHub-Android/1.1")
                 .build()
 
             val code = client.newCall(headReq).execute().use { response ->
@@ -46,7 +46,7 @@ class HealthChecker {
                     val getReq = Request.Builder()
                         .url(url)
                         .get()
-                        .header("User-Agent", "AppHub-Android/1.0")
+                        .header("User-Agent", "MyHub-Android/1.1")
                         .build()
                     client.newCall(getReq).execute().use { it.code }
                 } else {
@@ -61,19 +61,17 @@ class HealthChecker {
                 ProbeStatus.Offline("HTTP $code")
             }
         } catch (_: SSLHandshakeException) {
-            // Self-signed HTTPS cert on TrueNAS / PC still means the port is alive
-            val latencyMs = ((System.nanoTime() - startedNanos) / 1_000_000L).coerceAtLeast(1L)
-            ProbeStatus.Online(latencyMs = latencyMs, httpCode = 200, selfSigned = true)
+            ProbeStatus.Offline("TLS napaka certifikata", isTlsError = true)
         } catch (_: SocketTimeoutException) {
             ProbeStatus.Offline("Časovna omejitev")
         } catch (_: UnknownHostException) {
             ProbeStatus.Offline("DNS nedosegljiv")
         } catch (_: ConnectException) {
             ProbeStatus.Offline("Port zaprt")
-        } catch (e: IllegalArgumentException) {
+        } catch (_: IllegalArgumentException) {
             ProbeStatus.Offline("Neveljaven URL")
         } catch (e: Exception) {
-            ProbeStatus.Offline(e.javaClass.simpleName.ifBlank { "Napaka" })
+            ProbeStatus.Offline(e.javaClass.simpleName.ifBlank { "Napaka povezave" })
         }
     }
 }
@@ -81,12 +79,17 @@ class HealthChecker {
 object TailscaleMonitor {
     private const val TAILSCALE_PACKAGE = "com.tailscale.ipn"
 
+    @Suppress("DEPRECATION")
     fun isVpnActive(context: Context): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return false
+        val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
+            return true
+        }
         return cm.allNetworks.any { network ->
-            val caps = cm.getNetworkCapabilities(network)
-            caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            cm.getNetworkCapabilities(network)
+                ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
         }
     }
 

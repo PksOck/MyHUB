@@ -1,61 +1,58 @@
 package si.jan.apphub.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DataObject
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.OpenInBrowser
-import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.StarBorder
-import androidx.compose.material.icons.rounded.VpnKey
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,36 +62,49 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import si.jan.apphub.launcher.AppLauncher
 import si.jan.apphub.model.AppEnvironment
-import si.jan.apphub.model.HostType
 import si.jan.apphub.model.HubApp
 import si.jan.apphub.model.HubLogic
 import si.jan.apphub.model.ProbeStatus
+import si.jan.apphub.model.ThemePreference
+import si.jan.apphub.network.CachedAppIcon
 import si.jan.apphub.network.TailscaleMonitor
+import si.jan.apphub.ui.theme.DmSansFontFamily
+import si.jan.apphub.ui.theme.IbmPlexMonoFontFamily
+import si.jan.apphub.ui.theme.LocalMyHubPalette
+import si.jan.apphub.ui.theme.NewsreaderFontFamily
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HubScreen(viewModel: HubViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val palette = LocalMyHubPalette.current
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
 
+    var selectedAppForSheet by remember { mutableStateOf<HubApp?>(null) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
     var editingApp by remember { mutableStateOf<HubApp?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showJsonDialog by remember { mutableStateOf(false) }
-    var showSearch by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.statusMessage) {
         state.statusMessage?.let { msg ->
@@ -103,147 +113,205 @@ fun HubScreen(viewModel: HubViewModel) {
         }
     }
 
+    val prodApps = remember(state.apps) {
+        state.apps.filter { it.environment == AppEnvironment.PROD }
+    }
+    val devApps = remember(state.apps) {
+        state.apps.filter { it.environment == AppEnvironment.DEV }
+    }
+    val uncategorizedApps = remember(state.apps) {
+        state.apps.filter { it.environment == AppEnvironment.NONE }
+    }
+
     Scaffold(
+        containerColor = palette.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "AppHub",
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                        TailscalePill(
-                            isVpnActive = state.isVpnActive,
-                            onClick = { TailscaleMonitor.openTailscaleOrVpnSettings(context) }
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = {
-                        showSearch = !showSearch
-                        if (!showSearch) viewModel.setSearchQuery("")
-                    }) {
-                        Icon(
-                            imageVector = if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
-                            contentDescription = "Iskanje"
-                        )
-                    }
-                    IconButton(onClick = { viewModel.refreshAll() }) {
-                        if (state.isRefreshing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Osveži stanje"
-                            )
-                        }
-                    }
-                    IconButton(onClick = { showJsonDialog = true }) {
-                        Icon(
-                            imageVector = Icons.Rounded.DataObject,
-                            contentDescription = "JSON konfiguracija"
-                        )
-                    }
-                }
+            MyHubTopBar(
+                isVpnActive = state.isVpnActive,
+                isRefreshing = state.isRefreshing,
+                onVpnClick = { TailscaleMonitor.openTailscaleOrVpnSettings(context) },
+                onRefreshClick = { viewModel.refreshAll(fetchMissingIcons = true) },
+                onSettingsClick = { showSettingsSheet = true }
             )
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showAddDialog = true },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = "Dodaj aplikacijo")
-            }
         }
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            if (showSearch) {
-                OutlinedTextField(
-                    value = state.searchQuery,
-                    onValueChange = viewModel::setSearchQuery,
-                    placeholder = { Text("Išči aplikacijo, port ali URL...") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                )
-            }
-
-            // Host & Environment filter strip
-            FilterStrip(
-                apps = state.apps,
-                statuses = state.probeStatuses,
-                selectedHost = state.hostFilter,
-                selectedEnv = state.envFilter,
-                onSelectHost = viewModel::setHostFilter,
-                onSelectEnv = viewModel::setEnvFilter
-            )
-
-            val visible = state.visibleApps
-            if (visible.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
+        if (state.apps.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Ni aplikacij za izbran filter.\nTapni + za dodajanje nove povezave.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium
+                        text = "Ni še dodanih aplikacij",
+                        color = palette.ink,
+                        fontFamily = DmSansFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.sp
                     )
+                    Button(
+                        onClick = { showAddDialog = true },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.primaryButtonBg,
+                            contentColor = palette.primaryButtonFg
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Dodaj prvo aplikacijo")
+                    }
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 92.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(visible, key = { it.id }) { app ->
-                        AppCard(
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 18.dp,
+                    bottom = 32.dp
+                ),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                if (prodApps.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "header_prod") {
+                        SectionHeader("Produkcija")
+                    }
+                    items(prodApps, key = { it.id }) { app ->
+                        AppGridTile(
                             app = app,
+                            cachedIcon = state.cachedIcons[app.id],
                             status = state.probeStatuses[app.id] ?: ProbeStatus.Idle,
-                            isVpnActive = state.isVpnActive,
-                            onLaunch = { AppLauncher.openApp(context, app) },
-                            onLaunchExternal = {
-                                AppLauncher.openApp(context, app, forceExternalBrowser = true)
-                            },
-                            onPinShortcut = {
-                                val ok = AppLauncher.pinShortcutToHomeScreen(context, app)
-                                viewModel.notifyMessage(
-                                    if (ok) "Bližnjica za ${app.name} pripravljena"
-                                    else "Ta zaganjalnik ne podpira pripenjanja bližnjic"
-                                )
-                            },
-                            onToggleFavorite = { viewModel.toggleFavorite(app.id) },
-                            onEdit = { editingApp = app },
-                            onCopyUrl = {
-                                clipboard.setText(AnnotatedString(app.url))
-                                viewModel.notifyMessage("URL kopiran")
-                            },
-                            onMoveUp = { viewModel.moveApp(app.id, -1) },
-                            onMoveDown = { viewModel.moveApp(app.id, 1) },
-                            onDelete = { viewModel.deleteApp(app.id) }
+                            onTap = { AppLauncher.openApp(context, app) },
+                            onLongPress = { selectedAppForSheet = app }
+                        )
+                    }
+                }
+
+                if (devApps.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "header_dev") {
+                        SectionHeader(
+                            title = "Razvoj",
+                            topSpacing = if (prodApps.isNotEmpty()) 12.dp else 0.dp
+                        )
+                    }
+                    items(devApps, key = { it.id }) { app ->
+                        AppGridTile(
+                            app = app,
+                            cachedIcon = state.cachedIcons[app.id],
+                            status = state.probeStatuses[app.id] ?: ProbeStatus.Idle,
+                            onTap = { AppLauncher.openApp(context, app) },
+                            onLongPress = { selectedAppForSheet = app }
+                        )
+                    }
+                }
+
+                if (uncategorizedApps.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "header_none") {
+                        SectionHeader(
+                            title = "Nerazvrščeno",
+                            topSpacing = if (prodApps.isNotEmpty() || devApps.isNotEmpty()) 12.dp else 0.dp
+                        )
+                    }
+                    items(uncategorizedApps, key = { it.id }) { app ->
+                        AppGridTile(
+                            app = app,
+                            cachedIcon = state.cachedIcons[app.id],
+                            status = state.probeStatuses[app.id] ?: ProbeStatus.Idle,
+                            onTap = { AppLauncher.openApp(context, app) },
+                            onLongPress = { selectedAppForSheet = app }
                         )
                     }
                 }
             }
+        }
+    }
+
+    // Long-press app detail & actions Bottom Sheet
+    selectedAppForSheet?.let { app ->
+        val liveApp = state.apps.firstOrNull { it.id == app.id } ?: app
+        val status = state.probeStatuses[liveApp.id] ?: ProbeStatus.Idle
+        val cachedIcon = state.cachedIcons[liveApp.id]
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+        ModalBottomSheet(
+            onDismissRequest = { selectedAppForSheet = null },
+            sheetState = sheetState,
+            containerColor = palette.surface,
+            contentColor = palette.ink
+        ) {
+            AppActionSheetContent(
+                app = liveApp,
+                cachedIcon = cachedIcon,
+                status = status,
+                isVpnActive = state.isVpnActive,
+                onOpen = {
+                    selectedAppForSheet = null
+                    AppLauncher.openApp(context, liveApp)
+                },
+                onPin = {
+                    selectedAppForSheet = null
+                    val ok = AppLauncher.pinShortcutToHomeScreen(context, liveApp)
+                    viewModel.notifyMessage(
+                        if (ok) "Bližnjica za ${liveApp.name} pripravljena"
+                        else "Ta zaganjalnik ne podpira pripenjanja bližnjic"
+                    )
+                },
+                onEdit = {
+                    selectedAppForSheet = null
+                    editingApp = liveApp
+                },
+                onCopyUrl = {
+                    copyToClipboard(context, liveApp.url)
+                    selectedAppForSheet = null
+                    viewModel.notifyMessage("URL kopiran")
+                },
+                onMoveLeft = { viewModel.moveAppWithinGroup(liveApp.id, -1) },
+                onMoveRight = { viewModel.moveAppWithinGroup(liveApp.id, 1) },
+                onDelete = {
+                    selectedAppForSheet = null
+                    viewModel.deleteApp(liveApp.id)
+                }
+            )
+        }
+    }
+
+    // Top Settings Bottom Sheet (Add app, Theme, JSON sync, Refresh PWA icons)
+    if (showSettingsSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showSettingsSheet = false },
+            sheetState = sheetState,
+            containerColor = palette.surface,
+            contentColor = palette.ink
+        ) {
+            SettingsSheetContent(
+                currentTheme = state.themePreference,
+                onAddApp = {
+                    showSettingsSheet = false
+                    showAddDialog = true
+                },
+                onSelectTheme = { pref ->
+                    viewModel.setThemePreference(pref)
+                },
+                onOpenJson = {
+                    showSettingsSheet = false
+                    showJsonDialog = true
+                },
+                onRefreshIcons = {
+                    showSettingsSheet = false
+                    viewModel.refreshAllIcons()
+                }
+            )
         }
     }
 
@@ -284,373 +352,671 @@ fun HubScreen(viewModel: HubViewModel) {
 }
 
 @Composable
-private fun TailscalePill(
+private fun MyHubTopBar(
     isVpnActive: Boolean,
-    onClick: () -> Unit
+    isRefreshing: Boolean,
+    onVpnClick: () -> Unit,
+    onRefreshClick: () -> Unit,
+    onSettingsClick: () -> Unit
 ) {
-    val bgColor = if (isVpnActive) Color(0xFF065F46) else Color(0xFF78350F)
-    val fgColor = if (isVpnActive) Color(0xFFA7F3D0) else Color(0xFFFDE68A)
-    val dotColor = if (isVpnActive) Color(0xFF34D399) else Color(0xFFFBBF24)
-
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
-        color = bgColor
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
-            Icon(
-                imageVector = Icons.Rounded.VpnKey,
-                contentDescription = null,
-                tint = fgColor,
-                modifier = Modifier.size(13.dp)
-            )
-            Text(
-                text = if (isVpnActive) "Tailscale" else "Tailscale OFF",
-                color = fgColor,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-    }
-}
-
-@Composable
-private fun FilterStrip(
-    apps: List<HubApp>,
-    statuses: Map<String, ProbeStatus>,
-    selectedHost: HostType?,
-    selectedEnv: AppEnvironment?,
-    onSelectHost: (HostType?) -> Unit,
-    onSelectEnv: (AppEnvironment?) -> Unit
-) {
-    fun countLabel(host: HostType?): String {
-        val subset = if (host == null) apps else apps.filter { it.hostType == host }
-        val online = subset.count { statuses[it.id] is ProbeStatus.Online }
-        val base = host?.label ?: "Vse"
-        return if (subset.isEmpty()) base else "$base $online/${subset.size}"
-    }
-
-    Row(
+    val palette = LocalMyHubPalette.current
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        FilterChip(
-            selected = selectedHost == null,
-            onClick = { onSelectHost(null) },
-            label = { Text(countLabel(null)) }
-        )
-        HostType.entries.forEach { host ->
-            FilterChip(
-                selected = selectedHost == host,
-                onClick = { onSelectHost(if (selectedHost == host) null else host) },
-                label = { Text(countLabel(host)) }
-            )
-        }
-        Spacer(modifier = Modifier.width(4.dp))
-        FilterChip(
-            selected = selectedEnv == AppEnvironment.PROD,
-            onClick = { onSelectEnv(AppEnvironment.PROD) },
-            label = { Text("PROD") }
-        )
-        FilterChip(
-            selected = selectedEnv == AppEnvironment.DEV,
-            onClick = { onSelectEnv(AppEnvironment.DEV) },
-            label = { Text("DEV") }
-        )
-    }
-}
-
-@Composable
-private fun AppCard(
-    app: HubApp,
-    status: ProbeStatus,
-    isVpnActive: Boolean,
-    onLaunch: () -> Unit,
-    onLaunchExternal: () -> Unit,
-    onPinShortcut: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onEdit: () -> Unit,
-    onCopyUrl: () -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
-    onDelete: () -> Unit
-) {
-    var menuExpanded by remember { mutableStateOf(false) }
-    val accent = HubIcons.parseComposeColor(app.colorHex)
-
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onLaunch)
+            .background(palette.background)
+            .statusBarsPadding()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // App icon badge
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(accent.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = HubIcons.resolve(app.iconKey),
-                    contentDescription = app.name,
-                    tint = accent,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = app.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (app.favorite) {
-                        Icon(
-                            imageVector = Icons.Rounded.Star,
-                            contentDescription = "Priljubljena",
-                            tint = Color(0xFFFBBF24),
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                    if (app.environment != AppEnvironment.NONE) {
-                        EnvBadge(app.environment)
-                    }
-                    HostBadge(app.hostType)
-                }
-
-                Spacer(modifier = Modifier.height(3.dp))
-
                 Text(
-                    text = HubLogic.extractDisplayHost(app.url),
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = buildAnnotatedString {
+                        withStyle(
+                            SpanStyle(
+                                fontFamily = NewsreaderFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.ink
+                            )
+                        ) {
+                            append("My")
+                        }
+                        withStyle(
+                            SpanStyle(
+                                fontFamily = NewsreaderFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontStyle = FontStyle.Italic,
+                                color = palette.accent
+                            )
+                        ) {
+                            append("Hub")
+                        }
+                    },
+                    fontSize = 22.sp,
+                    letterSpacing = (-0.4).sp
                 )
 
-                Spacer(modifier = Modifier.height(5.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                // Quiet VPN pill with full 48dp minimum touch height via Box wrapper
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clickable(onClick = onVpnClick),
+                    contentAlignment = Alignment.Center
                 ) {
-                    StatusIndicator(
-                        status = status,
-                        needsTailscaleHint = app.hostType.requiresTailscale && !isVpnActive
-                    )
-                    if (app.note.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(palette.surface)
+                            .border(1.dp, palette.border, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.5.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isVpnActive) palette.statusOnline else palette.statusOffline
+                                )
+                        )
                         Text(
-                            text = "• ${app.note}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = if (isVpnActive) "VPN" else "Brez VPN",
+                            color = palette.inkMuted,
+                            fontFamily = DmSansFontFamily,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
             }
 
-            Box {
-                IconButton(onClick = { menuExpanded = true }) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "Možnosti",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onRefreshClick,
+                    modifier = Modifier.size(48.dp)
                 ) {
-                    DropdownMenuItem(
-                        text = { Text("Pripni na domači zaslon") },
-                        leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onPinShortcut()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (app.favorite) "Odstrani iz priljubljenih" else "Dodaj med priljubljene") },
-                        leadingIcon = {
-                            Icon(
-                                if (app.favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                contentDescription = null
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onToggleFavorite()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Uredi") },
-                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onEdit()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Odpri v brskalniku") },
-                        leadingIcon = { Icon(Icons.Rounded.OpenInBrowser, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onLaunchExternal()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Kopiraj URL") },
-                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onCopyUrl()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Premakni gor") },
-                        leadingIcon = { Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onMoveUp()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Premakni dol") },
-                        leadingIcon = { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onMoveDown()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Izbriši", color = MaterialTheme.colorScheme.error) },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Rounded.Delete,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onDelete()
-                        }
+                    if (isRefreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = palette.inkMuted
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Osveži stanje",
+                            tint = palette.inkMuted,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onSettingsClick,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Nastavitve",
+                        tint = palette.inkMuted,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
             }
         }
+        HorizontalDivider(thickness = 1.dp, color = palette.border)
     }
 }
 
 @Composable
-private fun EnvBadge(env: AppEnvironment) {
-    val (bg, fg) = when (env) {
-        AppEnvironment.PROD -> Color(0xFF065F46) to Color(0xFF6EE7B7)
-        AppEnvironment.DEV -> Color(0xFF78350F) to Color(0xFFFCD34D)
-        AppEnvironment.NONE -> return
-    }
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(bg)
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    ) {
-        Text(
-            text = env.label,
-            color = fg,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            lineHeight = 12.sp
-        )
-    }
-}
-
-@Composable
-private fun HostBadge(hostType: HostType) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    ) {
-        Text(
-            text = hostType.shortLabel,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            lineHeight = 12.sp
-        )
-    }
-}
-
-@Composable
-private fun StatusIndicator(
-    status: ProbeStatus,
-    needsTailscaleHint: Boolean
+private fun SectionHeader(
+    title: String,
+    topSpacing: Dp = 0.dp
 ) {
-    val (dotColor, label) = when (status) {
-        ProbeStatus.Idle -> Color(0xFF64748B) to "Pripravljeno"
-        ProbeStatus.Checking -> Color(0xFF38BDF8) to "Preverjam..."
-        is ProbeStatus.Online -> {
-            val suffix = if (status.selfSigned) " (HTTPS)" else ""
-            Color(0xFF10B981) to "${status.latencyMs} ms$suffix"
-        }
-        is ProbeStatus.Offline -> {
-            val msg = if (needsTailscaleHint) "Vklopi Tailscale" else status.reason
-            Color(0xFFEF4444) to msg
-        }
+    val palette = LocalMyHubPalette.current
+    Text(
+        text = title,
+        color = palette.inkMuted,
+        fontFamily = DmSansFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+        letterSpacing = 0.2.sp,
+        modifier = Modifier.padding(top = topSpacing, bottom = 2.dp, start = 2.dp)
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AppGridTile(
+    app: HubApp,
+    cachedIcon: CachedAppIcon?,
+    status: ProbeStatus,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val palette = LocalMyHubPalette.current
+    val accessibilityStatus = when (status) {
+        is ProbeStatus.Online -> "dosegljivo"
+        is ProbeStatus.Offline -> "nedosegljivo"
+        ProbeStatus.Checking, ProbeStatus.Idle -> "nepreverjeno"
     }
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .combinedClickable(
+                onClick = onTap,
+                onLongClick = onLongPress
+            )
+            .semantics(mergeDescendants = true) {
+                contentDescription = "${app.name}, $accessibilityStatus"
+            }
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(dotColor)
-        )
+            modifier = Modifier.size(58.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            AppIconTile(
+                app = app,
+                cachedIcon = cachedIcon,
+                size = 56.dp,
+                cornerRadius = 16.dp
+            )
+
+            // Crisp flat 10dp status dot with opaque 2.5dp cutout ring in screen background color
+            val dotColor = when (status) {
+                is ProbeStatus.Online -> palette.statusOnline
+                is ProbeStatus.Offline -> palette.statusOffline
+                ProbeStatus.Idle, ProbeStatus.Checking -> null
+            }
+            if (dotColor != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 2.dp, y = (-2).dp)
+                        .size(15.dp)
+                        .clip(CircleShape)
+                        .background(palette.background)
+                        .padding(2.5.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(7.dp))
+
         Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = dotColor,
-            fontWeight = FontWeight.Medium
+            text = app.name,
+            color = palette.ink,
+            fontFamily = DmSansFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.5.sp,
+            lineHeight = 15.5.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
         )
     }
+}
+
+@Composable
+private fun AppIconTile(
+    app: HubApp,
+    cachedIcon: CachedAppIcon?,
+    size: Dp,
+    cornerRadius: Dp
+) {
+    val palette = LocalMyHubPalette.current
+    val shape = RoundedCornerShape(cornerRadius)
+
+    if (cachedIcon != null) {
+        val imageBitmap = remember(cachedIcon.bitmap) { cachedIcon.bitmap.asImageBitmap() }
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(shape)
+                .background(palette.surface)
+                .border(1.dp, palette.border, shape),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                bitmap = imageBitmap,
+                contentDescription = null,
+                contentScale = if (cachedIcon.isMaskable) ContentScale.Crop else ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (cachedIcon.isMaskable) Modifier else Modifier.padding(8.dp))
+            )
+        }
+    } else {
+        val (first, second) = remember(app.name) { HubLogic.monogramFor(app.name) }
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(shape)
+                .background(palette.monogramBg)
+                .border(1.dp, palette.border, shape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(
+                        SpanStyle(
+                            fontFamily = NewsreaderFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.monogramFg
+                        )
+                    ) {
+                        append(first)
+                    }
+                    if (second.isNotEmpty()) {
+                        withStyle(
+                            SpanStyle(
+                                fontFamily = NewsreaderFontFamily,
+                                fontWeight = FontWeight.Normal,
+                                fontStyle = FontStyle.Italic,
+                                color = palette.monogramFg
+                            )
+                        ) {
+                            append(second)
+                        }
+                    }
+                },
+                fontSize = if (size >= 52.dp) 22.sp else 18.sp,
+                letterSpacing = (-0.5).sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppActionSheetContent(
+    app: HubApp,
+    cachedIcon: CachedAppIcon?,
+    status: ProbeStatus,
+    isVpnActive: Boolean,
+    onOpen: () -> Unit,
+    onPin: () -> Unit,
+    onEdit: () -> Unit,
+    onCopyUrl: () -> Unit,
+    onMoveLeft: () -> Unit,
+    onMoveRight: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val palette = LocalMyHubPalette.current
+    val (statusText, statusColor) = when (status) {
+        is ProbeStatus.Online -> "Dosegljivo · HTTP ${status.httpCode}" to palette.statusOnline
+        is ProbeStatus.Offline -> {
+            val label = if (app.hostType.requiresTailscale && !isVpnActive && !status.isTlsError) {
+                "VPN ni aktiven (${status.reason})"
+            } else {
+                status.reason
+            }
+            label to palette.statusOffline
+        }
+        ProbeStatus.Checking -> "Preverjam..." to palette.inkMuted
+        ProbeStatus.Idle -> "Nepreverjeno" to palette.inkMuted
+    }
+
+    val iconSourceText = cachedIcon?.sourceLabel ?: "Generični monogram"
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            AppIconTile(app = app, cachedIcon = cachedIcon, size = 48.dp, cornerRadius = 14.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = app.name,
+                    color = palette.ink,
+                    fontFamily = DmSansFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 16.sp
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = app.url,
+                    color = palette.inkMuted,
+                    fontFamily = IbmPlexMonoFontFamily,
+                    fontSize = 11.5.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Status & Icon source card
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(palette.background)
+                .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${app.environment.label} · ${app.hostType.label} · $iconSourceText",
+                color = palette.inkMuted,
+                fontSize = 11.5.sp,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(statusColor)
+                )
+                Text(
+                    text = statusText,
+                    color = statusColor,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.5.sp
+                )
+            }
+        }
+
+        // Primary actions
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedButton(
+                onClick = onPin,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp),
+                shape = RoundedCornerShape(12.dp),
+                border = ButtonDefaults.outlinedButtonBorder(enabled = true).copy(
+                    brush = SolidColor(palette.border)
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.ink)
+            ) {
+                Text("Pripni na zaslon", fontWeight = FontWeight.Medium)
+            }
+            Button(
+                onClick = onOpen,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = palette.primaryButtonBg,
+                    contentColor = palette.primaryButtonFg
+                )
+            ) {
+                Text("Odpri", fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        // Secondary actions
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = onEdit,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp),
+                shape = RoundedCornerShape(10.dp),
+                border = ButtonDefaults.outlinedButtonBorder(enabled = true).copy(
+                    brush = SolidColor(palette.border)
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.ink)
+            ) {
+                Text("Uredi", fontSize = 12.5.sp)
+            }
+            OutlinedButton(
+                onClick = onCopyUrl,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp),
+                shape = RoundedCornerShape(10.dp),
+                border = ButtonDefaults.outlinedButtonBorder(enabled = true).copy(
+                    brush = SolidColor(palette.border)
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.ink)
+            ) {
+                Text("Kopiraj URL", fontSize = 12.5.sp)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = onMoveLeft,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp),
+                shape = RoundedCornerShape(10.dp),
+                border = ButtonDefaults.outlinedButtonBorder(enabled = true).copy(
+                    brush = SolidColor(palette.border)
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.inkMuted)
+            ) {
+                Text("← Premakni", fontSize = 12.sp)
+            }
+            OutlinedButton(
+                onClick = onMoveRight,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp),
+                shape = RoundedCornerShape(10.dp),
+                border = ButtonDefaults.outlinedButtonBorder(enabled = true).copy(
+                    brush = SolidColor(palette.border)
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.inkMuted)
+            ) {
+                Text("Premakni →", fontSize = 12.sp)
+            }
+            OutlinedButton(
+                onClick = onDelete,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp),
+                shape = RoundedCornerShape(10.dp),
+                border = ButtonDefaults.outlinedButtonBorder(enabled = true).copy(
+                    brush = SolidColor(palette.border)
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.statusOffline)
+            ) {
+                Text("Izbriši", fontSize = 12.sp)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+    }
+}
+
+@Composable
+private fun SettingsSheetContent(
+    currentTheme: ThemePreference,
+    onAddApp: () -> Unit,
+    onSelectTheme: (ThemePreference) -> Unit,
+    onOpenJson: () -> Unit,
+    onRefreshIcons: () -> Unit
+) {
+    val palette = LocalMyHubPalette.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "Nastavitve",
+            color = palette.ink,
+            fontFamily = NewsreaderFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 22.sp
+        )
+
+        SettingsRowItem(
+            title = "Dodaj novo aplikacijo",
+            subtitle = "Ime, URL (MagicDNS ali Web), Produkcija / Razvoj",
+            leadingIcon = Icons.Rounded.Add,
+            accentLeading = true,
+            onClick = onAddApp
+        )
+
+        // Theme selector
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(palette.background)
+                .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Tema videza",
+                color = palette.ink,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.5.sp
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ThemePreference.entries.forEach { option ->
+                    val selected = currentTheme == option
+                    Surface(
+                        onClick = { onSelectTheme(option) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) palette.primaryButtonBg else palette.surface,
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (selected) palette.primaryButtonBg else palette.border
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                            Text(
+                                text = when (option) {
+                                    ThemePreference.AUTO -> "Samodejno"
+                                    ThemePreference.BOTANICAL_LINEN -> "Linen"
+                                    ThemePreference.MIDNIGHT_SLATE -> "Midnight"
+                                },
+                                color = if (selected) palette.primaryButtonFg else palette.ink,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 12.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        SettingsRowItem(
+            title = "JSON konfiguracija in sinhronizacija",
+            subtitle = "Uvoz, izvoz ali prenos seznama z URL-ja",
+            leadingIcon = Icons.Rounded.DataObject,
+            onClick = onOpenJson
+        )
+
+        SettingsRowItem(
+            title = "Osveži vse PWA ikone",
+            subtitle = "Ponovno preberi manifeste in predpomnilnik ikon",
+            leadingIcon = Icons.Rounded.Image,
+            onClick = onRefreshIcons
+        )
+
+        Text(
+            text = "Namig: 1 tap odpre aplikacijo, dolg pritisk na ikono odpre urejanje in pripenjanje na domači zaslon.",
+            color = palette.inkMuted,
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun SettingsRowItem(
+    title: String,
+    subtitle: String,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    accentLeading: Boolean = false,
+    onClick: () -> Unit
+) {
+    val palette = LocalMyHubPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.background)
+            .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = leadingIcon,
+            contentDescription = null,
+            tint = if (accentLeading) palette.accent else palette.inkMuted,
+            modifier = Modifier.size(21.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = palette.ink,
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.sp
+            )
+            Text(
+                text = subtitle,
+                color = palette.inkMuted,
+                fontSize = 11.5.sp
+            )
+        }
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = palette.inkMuted,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+private fun copyToClipboard(context: Context, text: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    clipboard?.setPrimaryClip(ClipData.newPlainText("URL", text))
 }

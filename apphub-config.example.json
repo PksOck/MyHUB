@@ -1,6 +1,7 @@
 {
   "version": 1,
   "syncUrl": "",
+  "theme": "AUTO",
   "apps": [
     {
       "id": "posestvo-prod",
@@ -8,11 +9,8 @@
       "url": "https://posestvo.example.com",
       "hostType": "WEB",
       "environment": "PROD",
-      "iconKey": "home",
-      "colorHex": "#10B981",
       "note": "cPanel",
-      "openExternalBrowser": false,
-      "favorite": true
+      "openExternalBrowser": false
     },
     {
       "id": "warehub-prod",
@@ -20,11 +18,8 @@
       "url": "https://warehub.example.com",
       "hostType": "WEB",
       "environment": "PROD",
-      "iconKey": "warehouse",
-      "colorHex": "#38BDF8",
       "note": "cPanel",
-      "openExternalBrowser": false,
-      "favorite": true
+      "openExternalBrowser": false
     },
     {
       "id": "centsmart-prod",
@@ -32,11 +27,8 @@
       "url": "http://truenas:8082",
       "hostType": "TRUENAS",
       "environment": "PROD",
-      "iconKey": "wallet",
-      "colorHex": "#8B5CF6",
       "note": "TrueNAS MagicDNS",
-      "openExternalBrowser": false,
-      "favorite": true
+      "openExternalBrowser": false
     },
     {
       "id": "autotrading-prod",
@@ -44,11 +36,8 @@
       "url": "http://truenas:3000",
       "hostType": "TRUENAS",
       "environment": "PROD",
-      "iconKey": "chart",
-      "colorHex": "#F59E0B",
       "note": "TrueNAS MagicDNS",
-      "openExternalBrowser": false,
-      "favorite": true
+      "openExternalBrowser": false
     },
     {
       "id": "stopnice-dev",
@@ -56,11 +45,26 @@
       "url": "http://pc:5173",
       "hostType": "PC",
       "environment": "DEV",
-      "iconKey": "stairs",
-      "colorHex": "#EC4899",
-      "note": "PC MagicDNS • Vite dev",
-      "openExternalBrowser": false,
-      "favorite": false
+      "note": "PC MagicDNS",
+      "openExternalBrowser": false
+    },
+    {
+      "id": "posestvo-dev",
+      "name": "POSESTVO",
+      "url": "http://pc:8000",
+      "hostType": "PC",
+      "environment": "DEV",
+      "note": "PC MagicDNS",
+      "openExternalBrowser": false
+    },
+    {
+      "id": "warehub-dev",
+      "name": "WareHub",
+      "url": "http://truenas:8081",
+      "hostType": "TRUENAS",
+      "environment": "DEV",
+      "note": "TrueNAS MagicDNS",
+      "openExternalBrowser": false
     }
   ]
 }

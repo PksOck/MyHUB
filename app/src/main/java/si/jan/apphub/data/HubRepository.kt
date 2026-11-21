@@ -11,6 +11,7 @@ import si.jan.apphub.model.HubApp
 import si.jan.apphub.model.HubConfig
 import si.jan.apphub.model.HubLogic
 import si.jan.apphub.model.StarterApps
+import si.jan.apphub.model.ThemePreference
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -43,10 +44,11 @@ class HubRepository(private val context: Context) {
     }
 
     fun saveConfig(config: HubConfig) {
+        val encoded = json.encodeToString(config)
         val tempFile = File(context.filesDir, "$CONFIG_FILE_NAME.tmp")
-        tempFile.writeText(json.encodeToString(config), Charsets.UTF_8)
+        tempFile.writeText(encoded, Charsets.UTF_8)
         if (!tempFile.renameTo(configFile)) {
-            configFile.writeText(json.encodeToString(config), Charsets.UTF_8)
+            configFile.writeText(encoded, Charsets.UTF_8)
             tempFile.delete()
         }
     }
@@ -55,10 +57,16 @@ class HubRepository(private val context: Context) {
 
     fun exportJson(config: HubConfig): String = json.encodeToString(config)
 
-    fun importJson(rawJson: String, currentSyncUrl: String): Result<HubConfig> = runCatching {
+    fun importJson(
+        rawJson: String,
+        currentSyncUrl: String,
+        currentTheme: ThemePreference = ThemePreference.AUTO
+    ): Result<HubConfig> = runCatching {
         val parsed = parseConfigJson(rawJson)
+        val hasExplicitTheme = rawJson.contains("\"theme\"")
         val merged = parsed.copy(
             syncUrl = parsed.syncUrl.ifBlank { currentSyncUrl },
+            theme = if (hasExplicitTheme) parsed.theme else currentTheme,
             apps = parsed.apps.map { app ->
                 app.copy(url = HubLogic.normalizeUrl(app.url, app.hostType))
             }
@@ -68,7 +76,10 @@ class HubRepository(private val context: Context) {
         merged
     }
 
-    suspend fun syncFromRemoteUrl(url: String): Result<HubConfig> = withContext(Dispatchers.IO) {
+    suspend fun syncFromRemoteUrl(
+        url: String,
+        currentTheme: ThemePreference = ThemePreference.AUTO
+    ): Result<HubConfig> = withContext(Dispatchers.IO) {
         runCatching {
             val normalizedUrl = HubLogic.normalizeUrl(url)
             require(normalizedUrl.isNotBlank()) { "Vnesi veljaven JSON URL." }
@@ -83,8 +94,10 @@ class HubRepository(private val context: Context) {
                 require(body.isNotBlank()) { "Prazen JSON odgovor." }
                 val parsed = parseConfigJson(body)
                 require(parsed.apps.isNotEmpty()) { "JSON ne vsebuje nobene aplikacije." }
+                val hasExplicitTheme = body.contains("\"theme\"")
                 val updated = parsed.copy(
                     syncUrl = normalizedUrl,
+                    theme = if (hasExplicitTheme) parsed.theme else currentTheme,
                     apps = parsed.apps.map { app ->
                         app.copy(url = HubLogic.normalizeUrl(app.url, app.hostType))
                     }
@@ -96,7 +109,7 @@ class HubRepository(private val context: Context) {
     }
 
     companion object {
-        private const val CONFIG_FILE_NAME = "apphub-config.json"
+        private const val CONFIG_FILE_NAME = "myhub-config.json"
 
         val json: Json = Json {
             prettyPrint = true

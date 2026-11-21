@@ -5,11 +5,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import si.jan.apphub.ui.HubScreen
 import si.jan.apphub.ui.HubViewModel
-import si.jan.apphub.ui.theme.AppHubTheme
+import si.jan.apphub.ui.theme.MyHubTheme
 
 class MainActivity : ComponentActivity() {
 
@@ -20,7 +22,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            AppHubTheme {
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            MyHubTheme(themePreference = uiState.themePreference) {
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
                     viewModel.onResume()
                 }

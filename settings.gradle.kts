@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "AppHub"
+rootProject.name = "MyHub"
 include(":app")

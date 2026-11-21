@@ -7,6 +7,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
@@ -20,6 +22,8 @@ import si.jan.apphub.ShortcutLaunchActivity
 import si.jan.apphub.model.AppEnvironment
 import si.jan.apphub.model.HubApp
 import si.jan.apphub.model.HubLogic
+import si.jan.apphub.network.CachedAppIcon
+import si.jan.apphub.network.PwaIconFetcher
 
 object AppLauncher {
 
@@ -34,14 +38,17 @@ object AppLauncher {
 
         if (!useExternal) {
             try {
-                val toolbarColor = parseColorSafe(app.colorHex, Color.parseColor("#0F172A"))
-                val colorSchemeParams = CustomTabColorSchemeParams.Builder()
-                    .setToolbarColor(toolbarColor)
+                val lightParams = CustomTabColorSchemeParams.Builder()
+                    .setToolbarColor(Color.parseColor("#FAF8F3"))
+                    .build()
+                val darkParams = CustomTabColorSchemeParams.Builder()
+                    .setToolbarColor(Color.parseColor("#151F2E"))
                     .build()
 
                 val customTabsIntent = CustomTabsIntent.Builder()
-                    .setDefaultColorSchemeParams(colorSchemeParams)
                     .setColorScheme(CustomTabsIntent.COLOR_SCHEME_SYSTEM)
+                    .setColorSchemeParams(CustomTabsIntent.COLOR_SCHEME_LIGHT, lightParams)
+                    .setColorSchemeParams(CustomTabsIntent.COLOR_SCHEME_DARK, darkParams)
                     .setUrlBarHidingEnabled(true)
                     .setShowTitle(true)
                     .setShareState(CustomTabsIntent.SHARE_STATE_ON)
@@ -73,22 +80,30 @@ object AppLauncher {
         if (!ShortcutManagerCompat.isRequestPinShortcutSupported(context)) {
             return false
         }
-        val shortcutInfo = buildShortcutInfo(context, app)
+        val cached = PwaIconFetcher(context).loadCachedIcon(app.id, app.url)
+        val shortcutInfo = buildShortcutInfo(context, app, cached)
         return ShortcutManagerCompat.requestPinShortcut(context, shortcutInfo, null)
     }
 
     fun syncDynamicShortcuts(context: Context, apps: List<HubApp>) {
         runCatching {
+            val fetcher = PwaIconFetcher(context)
             val maxCount = ShortcutManagerCompat.getMaxShortcutCountPerActivity(context).coerceAtMost(4)
             val topApps = apps
-                .sortedByDescending { it.favorite }
+                .sortedBy { if (it.environment == AppEnvironment.PROD) 0 else 1 }
                 .take(maxCount)
-                .map { buildShortcutInfo(context, it) }
+                .map { app ->
+                    buildShortcutInfo(context, app, fetcher.loadCachedIcon(app.id, app.url))
+                }
             ShortcutManagerCompat.setDynamicShortcuts(context, topApps)
         }
     }
 
-    private fun buildShortcutInfo(context: Context, app: HubApp): ShortcutInfoCompat {
+    private fun buildShortcutInfo(
+        context: Context,
+        app: HubApp,
+        cachedIcon: CachedAppIcon?
+    ): ShortcutInfoCompat {
         val label = when (app.environment) {
             AppEnvironment.DEV -> "${app.name} DEV"
             AppEnvironment.PROD, AppEnvironment.NONE -> app.name
@@ -101,80 +116,94 @@ object AppLauncher {
             putExtra(ShortcutLaunchActivity.EXTRA_FALLBACK_COLOR, app.colorHex)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
-        return ShortcutInfoCompat.Builder(context, "apphub_${app.id}")
+        return ShortcutInfoCompat.Builder(context, "myhub_${app.id}")
             .setShortLabel(label.take(24))
             .setLongLabel("${app.name} (${app.hostType.shortLabel})")
-            .setIcon(IconCompat.createWithBitmap(renderShortcutBitmap(app)))
+            .setIcon(IconCompat.createWithBitmap(renderShortcutBitmap(app, cachedIcon)))
             .setIntent(launchIntent)
             .build()
     }
 
-    private fun renderShortcutBitmap(app: HubApp): Bitmap {
+    private fun renderShortcutBitmap(app: HubApp, cachedIcon: CachedAppIcon?): Bitmap {
         val size = 192
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
+        val tileRect = RectF(6f, 6f, size - 6f, size - 6f)
+        val corner = 44f
 
-        val bgColor = parseColorSafe(app.colorHex, Color.parseColor("#38BDF8"))
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = bgColor
-            style = Paint.Style.FILL
+        val clipPath = Path().apply {
+            addRoundRect(tileRect, corner, corner, Path.Direction.CW)
         }
-        canvas.drawRoundRect(RectF(8f, 8f, size - 8f, size - 8f), 42f, 42f, bgPaint)
 
-        // Subtle dark scrim for crisp contrast
-        val overlayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(36, 0, 0, 0)
-        }
-        canvas.drawRoundRect(RectF(8f, 8f, size - 8f, size - 8f), 42f, 42f, overlayPaint)
-
-        val initials = app.name
-            .trim()
-            .split(Regex("\\s+"))
-            .filter { it.isNotBlank() }
-            .take(2)
-            .joinToString("") { it.first().uppercase() }
-            .ifBlank { "A" }
-
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = if (initials.length == 1) 82f else 66f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-        }
-        val textBounds = android.graphics.Rect()
-        textPaint.getTextBounds(initials, 0, initials.length, textBounds)
-        val textY = size / 2f - textBounds.exactCenterY()
-        canvas.drawText(initials, size / 2f, textY, textPaint)
-
-        // Small environment corner pill for DEV / PROD
-        if (app.environment != AppEnvironment.NONE) {
-            val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (app.environment == AppEnvironment.PROD) {
-                    Color.parseColor("#059669")
-                } else {
-                    Color.parseColor("#D97706")
-                }
+        if (cachedIcon != null) {
+            canvas.save()
+            canvas.clipPath(clipPath)
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#151F2E")
             }
-            val badgeRect = RectF(size - 84f, size - 54f, size - 14f, size - 16f)
-            canvas.drawRoundRect(badgeRect, 14f, 14f, badgeBg)
+            canvas.drawRect(tileRect, bgPaint)
 
-            val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                textSize = 22f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            val pad = if (cachedIcon.isMaskable) 0f else 22f
+            val destRect = RectF(
+                tileRect.left + pad,
+                tileRect.top + pad,
+                tileRect.right - pad,
+                tileRect.bottom - pad
+            )
+            val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(cachedIcon.bitmap, null, destRect, imgPaint)
+            canvas.restore()
+        } else {
+            // Refined Midnight Slate + Copper typographic monogram fallback
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#1B2638")
+                style = Paint.Style.FILL
+            }
+            canvas.drawRoundRect(tileRect, corner, corner, bgPaint)
+
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(38, 238, 241, 246)
+                style = Paint.Style.STROKE
+                strokeWidth = 3f
+            }
+            canvas.drawRoundRect(tileRect, corner, corner, borderPaint)
+
+            val (first, second) = HubLogic.monogramFor(app.name)
+            val monogram = first + second
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#D4976C")
+                textSize = 74f
+                typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
                 textAlign = Paint.Align.CENTER
             }
-            canvas.drawText(app.environment.label, badgeRect.centerX(), badgeRect.centerY() + 8f, badgeText)
+            val bounds = Rect()
+            textPaint.getTextBounds(monogram, 0, monogram.length, bounds)
+            canvas.drawText(monogram, size / 2f, size / 2f - bounds.exactCenterY(), textPaint)
+        }
+
+        // Subtle DEV indicator only for development shortcuts
+        if (app.environment == AppEnvironment.DEV) {
+            val badgeRect = RectF(size - 78f, size - 48f, size - 14f, size - 14f)
+            val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#151F2E")
+            }
+            val badgeStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#D4976C")
+                style = Paint.Style.STROKE
+                strokeWidth = 2.5f
+            }
+            canvas.drawRoundRect(badgeRect, 12f, 12f, badgeBg)
+            canvas.drawRoundRect(badgeRect, 12f, 12f, badgeStroke)
+
+            val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#D4976C")
+                textSize = 20f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("DEV", badgeRect.centerX(), badgeRect.centerY() + 7f, badgeText)
         }
 
         return bitmap
-    }
-
-    fun parseColorSafe(hex: String, fallback: Int): Int {
-        return try {
-            Color.parseColor(hex)
-        } catch (_: Exception) {
-            fallback
-        }
     }
 }

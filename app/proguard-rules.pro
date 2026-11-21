@@ -14,3 +14,10 @@
 -keepclasseswithmembers class si.jan.apphub.model.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep,includedescriptorclasses class si.jan.apphub.network.**$$serializer { *; }
+-keepclassmembers class si.jan.apphub.network.** {
+    *** Companion;
+}
+-keepclasseswithmembers class si.jan.apphub.network.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}

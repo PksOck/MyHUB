@@ -1,5 +1,8 @@
 package si.jan.apphub.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,11 +24,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import si.jan.apphub.ui.theme.IbmPlexMonoFontFamily
+import si.jan.apphub.ui.theme.LocalMyHubPalette
 
 @Composable
 fun JsonSyncDialog(
@@ -38,15 +41,19 @@ fun JsonSyncDialog(
     onCopied: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val clipboard = LocalClipboardManager.current
+    val palette = LocalMyHubPalette.current
+    val context = LocalContext.current
     var syncUrl by remember { mutableStateOf(initialSyncUrl) }
     var jsonText by remember { mutableStateOf(currentJson) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = palette.surface,
+        titleContentColor = palette.ink,
+        textContentColor = palette.ink,
         title = {
             Text(
-                text = "JSON konfiguracija in sinhronizacija",
+                text = "JSON konfiguracija",
                 fontWeight = FontWeight.SemiBold
             )
         },
@@ -58,16 +65,17 @@ fun JsonSyncDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Sinhroniziraj seznam aplikacij z URL-ja (TrueNAS / PC / cPanel / GitHub):",
+                    text = "Sinhroniziraj seznam z URL-ja (TrueNAS / PC / Web):",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = palette.inkMuted
                 )
 
                 OutlinedTextField(
                     value = syncUrl,
                     onValueChange = { syncUrl = it },
                     label = { Text("JSON URL") },
-                    placeholder = { Text("http://truenas:8080/apphub.json") },
+                    placeholder = { Text("http://truenas:8080/myhub.json") },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = IbmPlexMonoFontFamily),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -80,18 +88,18 @@ fun JsonSyncDialog(
                     Text(if (isSyncing) "Sinhroniziram..." else "Prenesi iz URL-ja")
                 }
 
-                HorizontalDivider()
+                HorizontalDivider(color = palette.border)
 
                 Text(
                     text = "Ročni uvoz / izvoz JSON:",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = palette.inkMuted
                 )
 
                 OutlinedTextField(
                     value = jsonText,
                     onValueChange = { jsonText = it },
-                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = IbmPlexMonoFontFamily),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 140.dp, max = 220.dp)
@@ -103,7 +111,8 @@ fun JsonSyncDialog(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            clipboard.setText(AnnotatedString(jsonText))
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("MyHub JSON", jsonText))
                             onCopied()
                         },
                         modifier = Modifier.weight(1f)
@@ -118,7 +127,7 @@ fun JsonSyncDialog(
                         },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Uvozi JSON")
+                        Text("Uvozi")
                     }
                 }
 
@@ -128,7 +137,7 @@ fun JsonSyncDialog(
                         onDismiss()
                     }
                 ) {
-                    Text("Obnovi osnovno predlogo aplikacij")
+                    Text("Obnovi osnovno predlogo")
                 }
             }
         },
