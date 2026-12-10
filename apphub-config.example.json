@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "syncUrl": "",
   "theme": "AUTO",
   "apps": [
@@ -10,7 +10,8 @@
       "hostType": "WEB",
       "environment": "PROD",
       "note": "cPanel",
-      "openExternalBrowser": false
+      "openExternalBrowser": false,
+      "serverId": "web-posestvo.example.com"
     },
     {
       "id": "warehub-prod",
@@ -19,7 +20,8 @@
       "hostType": "WEB",
       "environment": "PROD",
       "note": "cPanel",
-      "openExternalBrowser": false
+      "openExternalBrowser": false,
+      "serverId": "web-warehub.example.com"
     },
     {
       "id": "centsmart-prod",
@@ -28,7 +30,8 @@
       "hostType": "TRUENAS",
       "environment": "PROD",
       "note": "TrueNAS MagicDNS",
-      "openExternalBrowser": false
+      "openExternalBrowser": false,
+      "serverId": "truenas-truenas"
     },
     {
       "id": "autotrading-prod",
@@ -37,7 +40,8 @@
       "hostType": "TRUENAS",
       "environment": "PROD",
       "note": "TrueNAS MagicDNS",
-      "openExternalBrowser": false
+      "openExternalBrowser": false,
+      "serverId": "truenas-truenas"
     },
     {
       "id": "stopnice-dev",
@@ -46,7 +50,8 @@
       "hostType": "PC",
       "environment": "DEV",
       "note": "PC MagicDNS",
-      "openExternalBrowser": false
+      "openExternalBrowser": false,
+      "serverId": "pc-pc"
     },
     {
       "id": "posestvo-dev",
@@ -55,7 +60,8 @@
       "hostType": "PC",
       "environment": "DEV",
       "note": "PC MagicDNS",
-      "openExternalBrowser": false
+      "openExternalBrowser": false,
+      "serverId": "pc-pc"
     },
     {
       "id": "warehub-dev",
@@ -64,7 +70,34 @@
       "hostType": "TRUENAS",
       "environment": "DEV",
       "note": "TrueNAS MagicDNS",
-      "openExternalBrowser": false
+      "openExternalBrowser": false,
+      "serverId": "truenas-truenas"
+    }
+  ],
+  "servers": [
+    {
+      "id": "web-posestvo.example.com",
+      "name": "posestvo.example.com",
+      "type": "WEB",
+      "dns": "posestvo.example.com"
+    },
+    {
+      "id": "web-warehub.example.com",
+      "name": "warehub.example.com",
+      "type": "WEB",
+      "dns": "warehub.example.com"
+    },
+    {
+      "id": "truenas-truenas",
+      "name": "Domači TrueNAS",
+      "type": "TRUENAS",
+      "dns": "truenas"
+    },
+    {
+      "id": "pc-pc",
+      "name": "Razvojni PC",
+      "type": "PC",
+      "dns": "pc"
     }
   ]
 }

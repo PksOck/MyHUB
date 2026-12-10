@@ -1,274 +1,235 @@
 package si.jan.apphub.ui
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.encodeToString
 import si.jan.apphub.data.HubRepository
 import si.jan.apphub.launcher.AppLauncher
-import si.jan.apphub.model.HubApp
-import si.jan.apphub.model.HubConfig
-import si.jan.apphub.model.HubLogic
-import si.jan.apphub.model.ProbeStatus
-import si.jan.apphub.model.StarterApps
-import si.jan.apphub.model.ThemePreference
-import si.jan.apphub.network.CachedAppIcon
-import si.jan.apphub.network.HealthChecker
-import si.jan.apphub.network.PwaIconFetcher
-import si.jan.apphub.network.TailscaleMonitor
+import si.jan.apphub.model.*
+import si.jan.apphub.network.*
 
 data class HubUiState(
-    val apps: List<HubApp> = emptyList(),
+    val config: HubConfig = HubConfig(version = 2),
     val probeStatuses: Map<String, ProbeStatus> = emptyMap(),
+    val readings: Map<String, ProbeReading> = emptyMap(),
     val cachedIcons: Map<String, CachedAppIcon> = emptyMap(),
-    val themePreference: ThemePreference = ThemePreference.AUTO,
     val isVpnActive: Boolean = false,
-    val syncUrl: String = "",
+    val hasNetwork: Boolean = false,
     val isRefreshing: Boolean = false,
-    val isSyncing: Boolean = false,
     val statusMessage: String? = null
-)
+) {
+    val apps get() = config.apps
+    val themePreference get() = config.theme
+    val syncUrl get() = config.syncUrl
+}
 
 class HubViewModel(application: Application) : AndroidViewModel(application) {
-
     private val repository = HubRepository(application)
     private val healthChecker = HealthChecker()
     private val iconFetcher = PwaIconFetcher(application)
-
+    private val history = application.getSharedPreferences("probe-history", 0)
+    private val connectivity = application.getSystemService(ConnectivityManager::class.java)
     private val _uiState = MutableStateFlow(HubUiState())
-    val uiState: StateFlow<HubUiState> = _uiState.asStateFlow()
-
-    private var probeJob: Job? = null
+    val uiState = _uiState.asStateFlow()
+    private val slots = Semaphore(4)
+    private val iconSlots = Semaphore(3)
+    private val running = mutableMapOf<String, Job>()
+    private var expiry: Job? = null
     private var iconJob: Job? = null
+    private val lastIconAttempt = mutableMapOf<String, Pair<String, Long>>()
+    private var network: Network? = null
+    private var foreground = false
+    private var catalogReadFailed = false
+    private val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = networkChanged()
+        override fun onLost(network: Network) = networkChanged()
+        private fun networkChanged() { viewModelScope.launch { updateNetwork() } }
+    }
 
     init {
-        val config = repository.loadConfig()
-        val preloadedIcons = loadDiskIcons(config.apps)
-        _uiState.update {
-            it.copy(
-                apps = config.apps,
-                cachedIcons = preloadedIcons,
-                themePreference = config.theme,
-                syncUrl = config.syncUrl,
-                isVpnActive = TailscaleMonitor.isVpnActive(application)
-            )
-        }
+        val loaded = runCatching { repository.loadConfig() }
+        catalogReadFailed = loaded.isFailure
+        val config = loaded.getOrDefault(HubConfig(version = 2))
+        val readings = config.apps.mapNotNull { app ->
+            history.getString(app.id, null)?.let { raw ->
+                runCatching { HubRepository.json.decodeFromString<ProbeReading>(raw) }.getOrNull()
+                    ?.takeIf { it.url == app.url }?.let { app.id to it }
+            }
+        }.toMap()
+        _uiState.value = HubUiState(config = config, cachedIcons = loadDiskIcons(config.apps), readings = readings,
+            statusMessage = loaded.exceptionOrNull()?.let { "Branje kataloga ni uspelo: ${it.message}" })
         AppLauncher.syncDynamicShortcuts(application, config.apps)
-        refreshAll(fetchMissingIcons = true)
+        connectivity.registerDefaultNetworkCallback(callback)
     }
 
     fun onResume() {
-        refreshAll(fetchMissingIcons = true)
+        foreground = true
+        updateNetwork()
+        expire()
+        probe(_uiState.value.apps, force = false)
+        val now = System.currentTimeMillis()
+        val missing = _uiState.value.apps.filter { app ->
+            val previous = lastIconAttempt[app.id]
+            app.id !in _uiState.value.cachedIcons && (previous?.first != app.url || now - previous.second !in 0 until 60_000)
+        }
+        if (network != null && missing.isNotEmpty() && iconJob?.isActive != true) fetchIconsInBackground(missing, false)
     }
 
-    fun refreshAll(fetchMissingIcons: Boolean = false) {
-        val ctx = getApplication<Application>()
-        val vpnActive = TailscaleMonitor.isVpnActive(ctx)
-        val apps = _uiState.value.apps
+    fun onPause() { foreground = false }
 
-        _uiState.update { state ->
-            // Keep previously known status during refresh to avoid jarring flicker;
-            // leave first-time entries blank (Idle) until first probe resolves.
-            val nextStatuses = apps.associate { app ->
-                app.id to (state.probeStatuses[app.id] ?: ProbeStatus.Idle)
-            }
-            state.copy(
-                isVpnActive = vpnActive,
-                isRefreshing = true,
-                probeStatuses = nextStatuses
-            )
-        }
+    override fun onCleared() {
+        connectivity.unregisterNetworkCallback(callback)
+        super.onCleared()
+    }
 
-        probeJob?.cancel()
-        probeJob = viewModelScope.launch {
-            coroutineScope {
-                apps.map { app ->
-                    async {
-                        val result = healthChecker.probe(app.url)
-                        _uiState.update { state ->
-                            state.copy(probeStatuses = state.probeStatuses + (app.id to result))
-                        }
-                    }
-                }.awaitAll()
-            }
+    private fun updateNetwork() {
+        val current = connectivity.activeNetwork
+        val changed = current != network
+        network = current
+        _uiState.update { it.copy(hasNetwork = current != null,
+            isVpnActive = TailscaleMonitor.isVpnActive(getApplication()),
+            probeStatuses = if (changed) emptyMap() else it.probeStatuses) }
+        if (changed) {
+            running.values.toList().forEach { it.cancel() }
+            running.clear()
             _uiState.update { it.copy(isRefreshing = false) }
-        }
-
-        if (fetchMissingIcons) {
-            fetchIconsInBackground(apps = apps, forceRefresh = false)
+            if (foreground) probe(_uiState.value.apps, force = false)
         }
     }
 
-    fun refreshAllIcons() {
-        val apps = _uiState.value.apps
-        _uiState.update { it.copy(statusMessage = "Osvežujem PWA ikone...") }
-        fetchIconsInBackground(apps = apps, forceRefresh = true, notifyOnDone = true)
+    fun refresh(apps: List<HubApp>) {
+        updateNetwork()
+        probe(apps, force = true)
     }
 
-    fun setThemePreference(preference: ThemePreference) {
+    private fun probe(apps: List<HubApp>, force: Boolean) {
+        val active = network ?: return
         val state = _uiState.value
-        val config = HubConfig(
-            version = 1,
-            syncUrl = state.syncUrl,
-            theme = preference,
-            apps = state.apps
-        )
-        repository.saveConfig(config)
-        _uiState.update { it.copy(themePreference = preference) }
-    }
-
-    fun saveApp(app: HubApp) {
-        val normalized = app.copy(
-            name = app.name.trim(),
-            url = HubLogic.normalizeUrl(app.url, app.hostType),
-            note = app.note.trim()
-        )
-        val current = _uiState.value.apps
-        val existing = current.firstOrNull { it.id == normalized.id }
-        val urlChanged = existing != null && existing.url != normalized.url
-        val updatedApps = if (existing != null) {
-            current.map { if (it.id == normalized.id) normalized else it }
-        } else {
-            current + normalized
-        }
-
-        if (urlChanged) {
-            iconFetcher.deleteCachedIcon(normalized.id)
-            _uiState.update { it.copy(cachedIcons = it.cachedIcons - normalized.id) }
-        }
-
-        persistConfig(apps = updatedApps)
-        probeSingleApp(normalized)
-        fetchIconsInBackground(apps = listOf(normalized), forceRefresh = urlChanged || existing == null)
-    }
-
-    fun deleteApp(appId: String) {
-        iconFetcher.deleteCachedIcon(appId)
-        val updated = _uiState.value.apps.filterNot { it.id == appId }
-        persistConfig(apps = updated)
-        _uiState.update { state ->
-            state.copy(
-                probeStatuses = state.probeStatuses - appId,
-                cachedIcons = state.cachedIcons - appId,
-                statusMessage = "Aplikacija odstranjena"
-            )
-        }
-    }
-
-    fun moveAppWithinGroup(appId: String, delta: Int) {
-        val current = _uiState.value.apps.toMutableList()
-        val targetApp = current.firstOrNull { it.id == appId } ?: return
-        val groupIndices = current.indices.filter { current[it].environment == targetApp.environment }
-        val posInGroup = groupIndices.indexOfFirst { current[it].id == appId }
-        val swapPosInGroup = posInGroup + delta
-        if (posInGroup == -1 || swapPosInGroup !in groupIndices.indices) return
-
-        val idxA = groupIndices[posInGroup]
-        val idxB = groupIndices[swapPosInGroup]
-        val temp = current[idxA]
-        current[idxA] = current[idxB]
-        current[idxB] = temp
-        persistConfig(apps = current)
-    }
-
-    fun exportConfigJson(): String {
-        val state = _uiState.value
-        return repository.exportJson(
-            HubConfig(
-                version = 1,
-                syncUrl = state.syncUrl,
-                theme = state.themePreference,
-                apps = state.apps
-            )
-        )
-    }
-
-    fun importConfigJson(rawJson: String): Boolean {
-        val state = _uiState.value
-        val result = repository.importJson(rawJson, state.syncUrl, state.themePreference)
-        return result.fold(
-            onSuccess = { config ->
-                val diskIcons = loadDiskIcons(config.apps)
-                _uiState.update {
-                    it.copy(
-                        apps = config.apps,
-                        cachedIcons = diskIcons,
-                        themePreference = config.theme,
-                        syncUrl = config.syncUrl,
-                        statusMessage = "Uvoženih ${config.apps.size} aplikacij"
-                    )
+        for (app in apps) {
+            if (running.containsKey(app.id)) continue
+            if (!force && app.id in state.probeStatuses && state.readings[app.id]?.fresh(System.currentTimeMillis()) == true) continue
+            val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val status = slots.withPermit { healthChecker.probe(app.url) }
+                    if (!isActive || active != connectivity.activeNetwork ||
+                        _uiState.value.apps.none { it.id == app.id && it.url == app.url }) return@launch
+                    val reading = ProbeReading.from(app.url, status, System.currentTimeMillis())
+                    history.edit().putString(app.id, HubRepository.json.encodeToString(reading)).apply()
+                    _uiState.update { it.copy(readings = it.readings + (app.id to reading),
+                        probeStatuses = it.probeStatuses + (app.id to status)) }
+                    expire()
+                } finally {
+                    if (running[app.id] === coroutineContext[Job]) running.remove(app.id)
+                    _uiState.update { it.copy(isRefreshing = running.isNotEmpty()) }
                 }
-                AppLauncher.syncDynamicShortcuts(getApplication(), config.apps)
-                refreshAll(fetchMissingIcons = true)
-                true
-            },
-            onFailure = { err ->
-                _uiState.update { it.copy(statusMessage = "Napaka pri uvozu: ${err.message}") }
-                false
             }
-        )
-    }
-
-    fun syncFromRemoteUrl(url: String) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSyncing = true) }
-            val result = repository.syncFromRemoteUrl(url, _uiState.value.themePreference)
-            result.fold(
-                onSuccess = { config ->
-                    val diskIcons = loadDiskIcons(config.apps)
-                    _uiState.update {
-                        it.copy(
-                            apps = config.apps,
-                            cachedIcons = diskIcons,
-                            themePreference = config.theme,
-                            syncUrl = config.syncUrl,
-                            isSyncing = false,
-                            statusMessage = "Sinhroniziranih ${config.apps.size} aplikacij"
-                        )
-                    }
-                    AppLauncher.syncDynamicShortcuts(getApplication(), config.apps)
-                    refreshAll(fetchMissingIcons = true)
-                },
-                onFailure = { err ->
-                    _uiState.update {
-                        it.copy(
-                            isSyncing = false,
-                            statusMessage = "Sinhronizacija ni uspela: ${err.message}"
-                        )
-                    }
-                }
-            )
+            running[app.id] = job
+            _uiState.update { it.copy(isRefreshing = true) }
+            job.start()
         }
     }
 
-    fun resetToStarterApps() {
-        iconFetcher.clearAllCachedIcons()
-        val starters = StarterApps.defaults()
-        persistConfig(apps = starters)
-        _uiState.update {
-            it.copy(
-                cachedIcons = emptyMap(),
-                statusMessage = "Obnovljena predloga aplikacij"
-            )
+    private fun expire() {
+        expiry?.cancel()
+        val now = System.currentTimeMillis()
+        _uiState.update { state -> state.copy(probeStatuses = state.probeStatuses.filterKeys { state.readings[it]?.fresh(now) == true }) }
+        val state = _uiState.value
+        val first = state.probeStatuses.keys.mapNotNull { state.readings[it]?.time }.minOrNull() ?: return
+        expiry = viewModelScope.launch { delay((first + ProbeReading.FRESH_MS - now).coerceAtLeast(1)); expire() }
+    }
+
+    private fun store(config: HubConfig, bulk: Boolean = false): Boolean {
+        val previous = _uiState.value.config
+        if (catalogReadFailed && !bulk) {
+            notifyMessage("Najprej obnovi katalog v nastavitvah.")
+            return false
         }
-        refreshAll(fetchMissingIcons = true)
+        val next = config.withServers()
+        try {
+            if (bulk) repository.applyImport(previous, next, catalogReadFailed) else repository.saveConfig(next)
+            catalogReadFailed = false
+        } catch (e: Exception) {
+            notifyMessage("Shranjevanje ni uspelo: ${e.message}")
+            return false
+        }
+        val urls = next.apps.associate { it.id to it.url }
+        val invalid = previous.apps.filter { urls[it.id] != it.url }.map { it.id }.toSet()
+        invalid.forEach { id ->
+            running.remove(id)?.cancel()
+            lastIconAttempt.remove(id)
+            history.edit().remove(id).apply()
+            iconFetcher.deleteCachedIcon(id)
+        }
+        _uiState.update { it.copy(config = next, probeStatuses = it.probeStatuses - invalid,
+            readings = it.readings - invalid, cachedIcons = it.cachedIcons - invalid) }
+        AppLauncher.syncDynamicShortcuts(getApplication(), next.apps)
+        return true
     }
 
-    fun notifyMessage(msg: String) {
-        _uiState.update { it.copy(statusMessage = msg) }
+    fun setThemePreference(preference: ThemePreference) { store(_uiState.value.config.copy(theme = preference)) }
+    fun saveServer(server: HubServer): Boolean {
+        val config = _uiState.value.config
+        return store(config.copy(servers = config.servers.filterNot { it.id == server.id } + server))
     }
 
-    fun clearMessage() {
-        _uiState.update { it.copy(statusMessage = null) }
+    fun removeEmptyServer(id: String): Boolean {
+        val config = _uiState.value.config
+        if (config.apps.any { it.serverId == id }) return false
+        return store(config.copy(servers = config.servers.filterNot { it.id == id }))
     }
+
+    fun saveApp(app: HubApp): Boolean {
+        val config = _uiState.value.config
+        val entries = if (config.apps.any { it.id == app.id }) config.apps.map { if (it.id == app.id) app else it }
+            else config.apps + app
+        if (!store(config.copy(apps = entries))) return false
+        refresh(listOf(app))
+        if (network != null) fetchIconsInBackground(listOf(app), false)
+        return true
+    }
+
+    fun toggleFavorite(app: HubApp) {
+        val config = _uiState.value.config
+        store(config.copy(apps = config.apps.map { if (it.id == app.id) it.copy(favorite = !it.favorite) else it }))
+    }
+
+    fun deleteApp(id: String) {
+        val config = _uiState.value.config
+        store(config.copy(apps = config.apps.filterNot { it.id == id }))
+    }
+
+    fun moveAppWithinGroup(id: String, delta: Int) {
+        val config = _uiState.value.config
+        val apps = config.apps.toMutableList()
+        val item = apps.firstOrNull { it.id == id } ?: return
+        val indices = apps.indices.filter { apps[it].environment == item.environment && apps[it].favorite == item.favorite }
+        val current = apps.indexOf(item)
+        val other = indices.getOrNull(indices.indexOf(current) + delta) ?: return
+        java.util.Collections.swap(apps, current, other)
+        store(config.copy(apps = apps))
+    }
+
+    fun preview(raw: String, source: String? = null) = HubRepository.prepare(raw, _uiState.value.config, source)
+    suspend fun download(url: String) = repository.download(url)
+    fun previous() = CatalogImport(repository.previous(), replace = true)
+    fun starter() = CatalogImport(_uiState.value.config.copy(apps = StarterApps.defaults(), servers = emptyList()).withServers(), replace = true)
+    fun applyImport(plan: CatalogImport): Boolean {
+        if (!store(plan.result(_uiState.value.config), bulk = true)) return false
+        if (foreground) onResume()
+        return true
+    }
+
+    fun exportConfigJson() = repository.exportJson(_uiState.value.config)
+    fun refreshAllIcons() { fetchIconsInBackground(_uiState.value.apps, true, notifyOnDone = true) }
+    fun notifyMessage(msg: String) { _uiState.update { it.copy(statusMessage = msg) } }
+    fun clearMessage() { _uiState.update { it.copy(statusMessage = null) } }
 
     private fun loadDiskIcons(apps: List<HubApp>): Map<String, CachedAppIcon> {
         val map = mutableMapOf<String, CachedAppIcon>()
@@ -289,8 +250,11 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
             coroutineScope {
                 apps.map { app ->
                     async {
-                        val icon = iconFetcher.fetchAndCacheIcon(app, forceRefresh = forceRefresh)
-                        if (icon != null) {
+                        val icon = iconSlots.withPermit {
+                            lastIconAttempt[app.id] = app.url to System.currentTimeMillis()
+                            iconFetcher.fetchAndCacheIcon(app, forceRefresh = forceRefresh)
+                        }
+                        if (icon != null && _uiState.value.apps.any { it.id == app.id && it.url == app.url }) {
                             updatedCount++
                             _uiState.update { state ->
                                 state.copy(cachedIcons = state.cachedIcons + (app.id to icon))
@@ -308,23 +272,4 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun persistConfig(apps: List<HubApp>) {
-        val state = _uiState.value
-        val config = HubConfig(
-            version = 1,
-            syncUrl = state.syncUrl,
-            theme = state.themePreference,
-            apps = apps
-        )
-        repository.saveConfig(config)
-        _uiState.update { it.copy(apps = apps) }
-        AppLauncher.syncDynamicShortcuts(getApplication(), apps)
-    }
-
-    private fun probeSingleApp(app: HubApp) {
-        viewModelScope.launch {
-            val status = healthChecker.probe(app.url)
-            _uiState.update { it.copy(probeStatuses = it.probeStatuses + (app.id to status)) }
-        }
-    }
 }

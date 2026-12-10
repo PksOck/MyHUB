@@ -31,6 +31,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -80,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import si.jan.apphub.launcher.AppLauncher
+import si.jan.apphub.model.HubServer
 import si.jan.apphub.model.AppEnvironment
 import si.jan.apphub.model.HubApp
 import si.jan.apphub.model.HubLogic
@@ -102,6 +111,7 @@ fun HubScreen(viewModel: HubViewModel) {
 
     var selectedAppForSheet by remember { mutableStateOf<HubApp?>(null) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var deleteTarget by remember { mutableStateOf<HubApp?>(null) }
     var editingApp by remember { mutableStateOf<HubApp?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showJsonDialog by remember { mutableStateOf(false) }
@@ -113,14 +123,23 @@ fun HubScreen(viewModel: HubViewModel) {
         }
     }
 
-    val prodApps = remember(state.apps) {
-        state.apps.filter { it.environment == AppEnvironment.PROD }
+    var serversTab by rememberSaveable { mutableStateOf(false) }
+    var serverId by rememberSaveable { mutableStateOf<String?>(null) }
+    var search by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var editServer by remember { mutableStateOf<HubServer?>(null) }
+    val server = state.config.servers.find { it.id == serverId }
+    val visible = remember(state.config, query) {
+        val named = state.config.servers.filter { it.name.contains(query.trim(), true) }.map { it.id }.toSet()
+        val matching = HubLogic.filterApps(state.apps, null, null, query).mapTo(hashSetOf()) { it.id }
+        state.apps.filter { it.id in matching || it.serverId in named }.sortedByDescending { it.favorite }
     }
-    val devApps = remember(state.apps) {
-        state.apps.filter { it.environment == AppEnvironment.DEV }
-    }
-    val uncategorizedApps = remember(state.apps) {
-        state.apps.filter { it.environment == AppEnvironment.NONE }
+    BackHandler(enabled = search || serversTab) {
+        when {
+            search -> { search = false; query = "" }
+            serverId != null -> serverId = null
+            else -> serversTab = false
+        }
     }
 
     Scaffold(
@@ -131,109 +150,56 @@ fun HubScreen(viewModel: HubViewModel) {
                 isVpnActive = state.isVpnActive,
                 isRefreshing = state.isRefreshing,
                 onVpnClick = { TailscaleMonitor.openTailscaleOrVpnSettings(context) },
-                onRefreshClick = { viewModel.refreshAll(fetchMissingIcons = true) },
+                onRefreshClick = { viewModel.refresh(if (serversTab && server != null) state.apps.filter { it.serverId == server.id } else state.apps) },
                 onSettingsClick = { showSettingsSheet = true }
             )
         }
     ) { innerPadding ->
-        if (state.apps.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "Ni še dodanih aplikacij",
-                        color = palette.ink,
-                        fontFamily = DmSansFontFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp
-                    )
-                    Button(
-                        onClick = { showAddDialog = true },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.primaryButtonBg,
-                            contentColor = palette.primaryButtonFg
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Dodaj prvo aplikacijo")
-                    }
+        Column(Modifier.fillMaxSize().padding(innerPadding)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                CatalogTab("Aplikacije", !serversTab) { serversTab = false; serverId = null }
+                CatalogTab("Strežniki", serversTab) { serversTab = true; serverId = null; search = false; query = "" }
+                Spacer(Modifier.weight(1f))
+                if (!serversTab) IconButton(onClick = { search = !search; query = "" }) {
+                    Icon(Icons.Rounded.Search, contentDescription = "Iskanje")
                 }
             }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 18.dp,
-                    bottom = 32.dp
-                ),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
-            ) {
-                if (prodApps.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "header_prod") {
-                        SectionHeader("Produkcija")
-                    }
-                    items(prodApps, key = { it.id }) { app ->
-                        AppGridTile(
-                            app = app,
-                            cachedIcon = state.cachedIcons[app.id],
-                            status = state.probeStatuses[app.id] ?: ProbeStatus.Idle,
-                            onTap = { AppLauncher.openApp(context, app) },
-                            onLongPress = { selectedAppForSheet = app }
-                        )
-                    }
+            if (!state.hasNetwork) Text("Telefon je brez povezave", Modifier.padding(16.dp), color = palette.inkMuted)
+            if (serversTab) {
+                ServerList(state, server, onSelect = { serverId = it?.id }, onEdit = { editServer = it },
+                    onOpen = { AppLauncher.openApp(context, it) }, onDetails = { selectedAppForSheet = it },
+                    onRemoveEmpty = { if (viewModel.removeEmptyServer(it)) serverId = null })
+            } else {
+                if (search) OutlinedTextField(query, { query = it }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), label = { Text("Poišči aplikacijo ali strežnik") })
+                if (visible.isEmpty()) {
+                    Text(if (state.apps.isEmpty()) "Katalog je prazen" else "Ni zadetkov", Modifier.padding(16.dp))
+                    if (state.apps.isEmpty()) TextButton(onClick = { showAddDialog = true }) { Text("Dodaj prvo aplikacijo") }
                 }
-
-                if (devApps.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "header_dev") {
-                        SectionHeader(
-                            title = "Razvoj",
-                            topSpacing = if (prodApps.isNotEmpty()) 12.dp else 0.dp
-                        )
-                    }
-                    items(devApps, key = { it.id }) { app ->
-                        AppGridTile(
-                            app = app,
-                            cachedIcon = state.cachedIcons[app.id],
-                            status = state.probeStatuses[app.id] ?: ProbeStatus.Idle,
-                            onTap = { AppLauncher.openApp(context, app) },
-                            onLongPress = { selectedAppForSheet = app }
-                        )
-                    }
-                }
-
-                if (uncategorizedApps.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "header_none") {
-                        SectionHeader(
-                            title = "Nerazvrščeno",
-                            topSpacing = if (prodApps.isNotEmpty() || devApps.isNotEmpty()) 12.dp else 0.dp
-                        )
-                    }
-                    items(uncategorizedApps, key = { it.id }) { app ->
-                        AppGridTile(
-                            app = app,
-                            cachedIcon = state.cachedIcons[app.id],
-                            status = state.probeStatuses[app.id] ?: ProbeStatus.Idle,
-                            onTap = { AppLauncher.openApp(context, app) },
-                            onLongPress = { selectedAppForSheet = app }
-                        )
+                val minWidth = (74 * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
+                LazyVerticalGrid(columns = GridCells.Adaptive(minWidth), contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    AppEnvironment.entries.forEach { environment ->
+                        val group = visible.filter { it.environment == environment }
+                        if (group.isNotEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "section:${environment.name}") {
+                                SectionHeader(environment.label)
+                            }
+                            items(group, key = { "app:${it.id}" }) { app ->
+                                AppGridTile(app, state.cachedIcons[app.id], state.probeStatuses[app.id] ?: ProbeStatus.Idle,
+                                    onTap = { AppLauncher.openApp(context, app) }, onLongPress = { selectedAppForSheet = app })
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    editServer?.let { target ->
+        ServerEditor(target, onDismiss = { editServer = null }, onSave = {
+            if (viewModel.saveServer(it)) { editServer = null; serverId = it.id }
+        })
     }
 
     // Long-press app detail & actions Bottom Sheet
@@ -253,6 +219,9 @@ fun HubScreen(viewModel: HubViewModel) {
                 app = liveApp,
                 cachedIcon = cachedIcon,
                 status = status,
+                previous = state.readings[liveApp.id],
+                onRetry = { viewModel.refresh(listOf(liveApp)) },
+                onFavorite = { viewModel.toggleFavorite(liveApp) },
                 isVpnActive = state.isVpnActive,
                 onOpen = {
                     selectedAppForSheet = null
@@ -279,10 +248,20 @@ fun HubScreen(viewModel: HubViewModel) {
                 onMoveRight = { viewModel.moveAppWithinGroup(liveApp.id, 1) },
                 onDelete = {
                     selectedAppForSheet = null
-                    viewModel.deleteApp(liveApp.id)
+                    deleteTarget = liveApp
                 }
             )
         }
+    }
+
+    deleteTarget?.let { app ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Odstrani aplikacijo?") },
+            text = { Text("${app.name} · ${app.url}") },
+            confirmButton = { TextButton(onClick = { viewModel.deleteApp(app.id); deleteTarget = null }) { Text("Odstrani") } },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Prekliči") } }
+        )
     }
 
     // Top Settings Bottom Sheet (Add app, Theme, JSON sync, Refresh PWA icons)
@@ -317,37 +296,29 @@ fun HubScreen(viewModel: HubViewModel) {
 
     if (showAddDialog) {
         AppEditorDialog(
+            servers = state.config.servers,
             initialApp = null,
+            defaultServer = server,
             onDismiss = { showAddDialog = false },
             onSave = {
-                viewModel.saveApp(it)
-                showAddDialog = false
+                if (viewModel.saveApp(it)) showAddDialog = false
             }
         )
     }
 
     editingApp?.let { target ->
         AppEditorDialog(
+            servers = state.config.servers,
             initialApp = target,
             onDismiss = { editingApp = null },
             onSave = {
-                viewModel.saveApp(it)
-                editingApp = null
+                if (viewModel.saveApp(it)) editingApp = null
             }
         )
     }
 
     if (showJsonDialog) {
-        JsonSyncDialog(
-            initialSyncUrl = state.syncUrl,
-            currentJson = viewModel.exportConfigJson(),
-            isSyncing = state.isSyncing,
-            onSyncFromUrl = viewModel::syncFromRemoteUrl,
-            onImportJson = viewModel::importConfigJson,
-            onResetStarter = viewModel::resetToStarterApps,
-            onCopied = { viewModel.notifyMessage("JSON kopiran v odložišče") },
-            onDismiss = { showJsonDialog = false }
-        )
+        JsonSyncDialog(viewModel, state.config, onDismiss = { showJsonDialog = false })
     }
 }
 
@@ -517,7 +488,7 @@ private fun AppGridTile(
                 onLongClick = onLongPress
             )
             .semantics(mergeDescendants = true) {
-                contentDescription = "${app.name}, $accessibilityStatus"
+                contentDescription = "${app.name}, ${app.environment.label}, $accessibilityStatus"
             }
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -646,6 +617,9 @@ private fun AppActionSheetContent(
     app: HubApp,
     cachedIcon: CachedAppIcon?,
     status: ProbeStatus,
+    previous: si.jan.apphub.network.ProbeReading?,
+    onRetry: () -> Unit,
+    onFavorite: () -> Unit,
     isVpnActive: Boolean,
     onOpen: () -> Unit,
     onPin: () -> Unit,
@@ -675,6 +649,7 @@ private fun AppActionSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -743,6 +718,15 @@ private fun AppActionSheetContent(
             }
         }
 
+        if (previous != null) {
+            val suffix = if (status == ProbeStatus.Idle) " · prejšnji rezultat: " +
+                (previous.code?.let { "HTTP $it" } ?: previous.error.orEmpty()) else ""
+            Text("Zadnja meritev · ${readingTime(previous)}$suffix", color = palette.inkMuted)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = onRetry) { Text("Preveri naslov") }
+            TextButton(onClick = onFavorite) { Text(if (app.favorite) "Odstrani iz priljubljenih" else "Med priljubljene") }
+        }
         // Primary actions
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -871,6 +855,7 @@ private fun SettingsSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -944,8 +929,8 @@ private fun SettingsSheetContent(
         }
 
         SettingsRowItem(
-            title = "JSON konfiguracija in sinhronizacija",
-            subtitle = "Uvoz, izvoz ali prenos seznama z URL-ja",
+            title = "Katalog in kopije",
+            subtitle = "Uvoz, izvoz in obnova kataloga",
             leadingIcon = Icons.Rounded.DataObject,
             onClick = onOpenJson
         )

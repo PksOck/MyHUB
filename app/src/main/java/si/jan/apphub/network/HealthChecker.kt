@@ -38,7 +38,7 @@ class HealthChecker {
             val headReq = Request.Builder()
                 .url(url)
                 .head()
-                .header("User-Agent", "MyHub-Android/1.1")
+                .header("User-Agent", "MyHub-Android/1.2")
                 .build()
 
             val code = client.newCall(headReq).execute().use { response ->
@@ -46,7 +46,7 @@ class HealthChecker {
                     val getReq = Request.Builder()
                         .url(url)
                         .get()
-                        .header("User-Agent", "MyHub-Android/1.1")
+                        .header("User-Agent", "MyHub-Android/1.2")
                         .build()
                     client.newCall(getReq).execute().use { it.code }
                 } else {
@@ -60,6 +60,8 @@ class HealthChecker {
             } else {
                 ProbeStatus.Offline("HTTP $code")
             }
+        } catch (_: javax.net.ssl.SSLPeerUnverifiedException) {
+            ProbeStatus.Offline("Identiteta strežnika TLS ni potrjena", isTlsError = true)
         } catch (_: SSLHandshakeException) {
             ProbeStatus.Offline("TLS napaka certifikata", isTlsError = true)
         } catch (_: SocketTimeoutException) {

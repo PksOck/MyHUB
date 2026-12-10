@@ -1,131 +1,116 @@
 package si.jan.apphub.data
 
 import android.content.Context
+import android.util.AtomicFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.*
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import si.jan.apphub.model.HubApp
-import si.jan.apphub.model.HubConfig
-import si.jan.apphub.model.HubLogic
-import si.jan.apphub.model.StarterApps
-import si.jan.apphub.model.ThemePreference
+import si.jan.apphub.model.*
 import java.io.File
+import java.io.InputStream
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-class HubRepository(private val context: Context) {
-
-    private val configFile: File
-        get() = File(context.filesDir, CONFIG_FILE_NAME)
-
-    private val syncClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .callTimeout(10, TimeUnit.SECONDS)
-            .build()
-    }
+class HubRepository(context: Context) {
+    private val failedCatalog = AtomicFile(File(context.filesDir, "myhub-unreadable.json"))
+    private val catalog = AtomicFile(File(context.filesDir, "myhub-config.json"))
+    private val backup = AtomicFile(File(context.filesDir, "myhub-before-import.json"))
+    private val syncClient = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build()
 
     fun loadConfig(): HubConfig {
-        val file = configFile
-        if (!file.exists()) {
-            val initial = HubConfig(version = 1, apps = StarterApps.defaults())
-            saveConfig(initial)
-            return initial
+        val raw = try {
+            catalog.openRead().bufferedReader().use { it.readText() }
+        } catch (_: java.io.FileNotFoundException) {
+            return HubConfig(apps = StarterApps.defaults()).withServers().also(::saveConfig)
         }
-        return try {
-            val raw = file.readText(Charsets.UTF_8)
-            parseConfigJson(raw)
-        } catch (_: Exception) {
-            HubConfig(version = 1, apps = StarterApps.defaults())
+        val config = parseConfigJson(raw)
+        if (config.version == 2) return config.withServers()
+        val migrated = config.withServers()
+        write(backup, raw)
+        saveConfig(migrated)
+        return migrated
+    }
+
+    fun saveConfig(config: HubConfig) = write(catalog, exportJson(config))
+
+    fun applyImport(current: HubConfig, next: HubConfig, recovering: Boolean = false) {
+        if (recovering) {
+            write(failedCatalog, catalog.openRead().bufferedReader().use { it.readText() })
+        } else {
+            write(backup, exportJson(current))
+        }
+        saveConfig(next)
+    }
+
+    fun previous(): HubConfig = backup.openRead().bufferedReader().use { parseConfigJson(it.readText()).withServers() }
+
+    private fun write(file: AtomicFile, value: String) {
+        val stream = file.startWrite()
+        try {
+            stream.write(value.toByteArray(Charsets.UTF_8))
+            file.finishWrite(stream)
+        } catch (e: Exception) {
+            file.failWrite(stream)
+            throw e
         }
     }
 
-    fun saveConfig(config: HubConfig) {
-        val encoded = json.encodeToString(config)
-        val tempFile = File(context.filesDir, "$CONFIG_FILE_NAME.tmp")
-        tempFile.writeText(encoded, Charsets.UTF_8)
-        if (!tempFile.renameTo(configFile)) {
-            configFile.writeText(encoded, Charsets.UTF_8)
-            tempFile.delete()
-        }
-    }
-
-    fun findAppById(id: String): HubApp? = loadConfig().apps.firstOrNull { it.id == id }
-
+    fun findAppById(id: String): HubApp? = runCatching { loadConfig().apps.firstOrNull { it.id == id } }.getOrNull()
     fun exportJson(config: HubConfig): String = json.encodeToString(config)
 
-    fun importJson(
-        rawJson: String,
-        currentSyncUrl: String,
-        currentTheme: ThemePreference = ThemePreference.AUTO
-    ): Result<HubConfig> = runCatching {
-        val parsed = parseConfigJson(rawJson)
-        val hasExplicitTheme = rawJson.contains("\"theme\"")
-        val merged = parsed.copy(
-            syncUrl = parsed.syncUrl.ifBlank { currentSyncUrl },
-            theme = if (hasExplicitTheme) parsed.theme else currentTheme,
-            apps = parsed.apps.map { app ->
-                app.copy(url = HubLogic.normalizeUrl(app.url, app.hostType))
-            }
-        )
-        require(merged.apps.isNotEmpty()) { "JSON ne vsebuje nobene aplikacije." }
-        saveConfig(merged)
-        merged
-    }
-
-    suspend fun syncFromRemoteUrl(
-        url: String,
-        currentTheme: ThemePreference = ThemePreference.AUTO
-    ): Result<HubConfig> = withContext(Dispatchers.IO) {
-        runCatching {
-            val normalizedUrl = HubLogic.normalizeUrl(url)
-            require(normalizedUrl.isNotBlank()) { "Vnesi veljaven JSON URL." }
-            val request = Request.Builder()
-                .url(normalizedUrl)
-                .header("Accept", "application/json")
-                .get()
-                .build()
-            syncClient.newCall(request).execute().use { response ->
-                require(response.isSuccessful) { "Strežnik je vrnil HTTP ${response.code}." }
-                val body = response.body?.string().orEmpty()
-                require(body.isNotBlank()) { "Prazen JSON odgovor." }
-                val parsed = parseConfigJson(body)
-                require(parsed.apps.isNotEmpty()) { "JSON ne vsebuje nobene aplikacije." }
-                val hasExplicitTheme = body.contains("\"theme\"")
-                val updated = parsed.copy(
-                    syncUrl = normalizedUrl,
-                    theme = if (hasExplicitTheme) parsed.theme else currentTheme,
-                    apps = parsed.apps.map { app ->
-                        app.copy(url = HubLogic.normalizeUrl(app.url, app.hostType))
-                    }
-                )
-                saveConfig(updated)
-                updated
-            }
+    suspend fun download(url: String): String = withContext(Dispatchers.IO) {
+        require(httpAddress(url) != null) { "Neveljaven naslov kataloga." }
+        val request = Request.Builder().url(url).header("Accept", "application/json").build()
+        syncClient.newCall(request).execute().use { response ->
+            require(response.isSuccessful) { "HTTP ${response.code}" }
+            requireNotNull(response.body).byteStream().use(::readDocument)
         }
     }
 
     companion object {
-        private const val CONFIG_FILE_NAME = "myhub-config.json"
+        const val MAX_BYTES = 4 * 1024 * 1024
+        val json = Json { prettyPrint = true; ignoreUnknownKeys = true; encodeDefaults = true }
 
-        val json: Json = Json {
-            prettyPrint = true
-            ignoreUnknownKeys = true
-            encodeDefaults = true
-            isLenient = true
+        fun readDocument(input: InputStream): String {
+            val output = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                require(output.size() + count <= MAX_BYTES) { "Katalog presega 4 MB." }
+                output.write(buffer, 0, count)
+            }
+            return output.toString("UTF-8")
         }
 
         fun parseConfigJson(rawJson: String): HubConfig {
-            val trimmed = rawJson.trim()
-            return if (trimmed.startsWith("[")) {
-                val apps = json.decodeFromString<List<HubApp>>(trimmed)
-                HubConfig(version = 1, apps = apps)
-            } else {
-                json.decodeFromString<HubConfig>(trimmed)
+            val document = json.parseToJsonElement(rawJson)
+            val root = if (document is JsonArray) buildJsonObject { put("apps", document) } else document.jsonObject
+            val entries = requireNotNull(root["apps"]) { "Manjka seznam aplikacij." }.jsonArray.map { element ->
+                val app = element.jsonObject
+                if ("id" in app) app else {
+                    val key = listOf("name", "url", "environment", "hostType").joinToString("|") { app[it].toString() }
+                    JsonObject(app + ("id" to JsonPrimitive(UUID.nameUUIDFromBytes(key.toByteArray()).toString())))
+                }
             }
+            return json.decodeFromJsonElement(JsonObject(root + ("apps" to JsonArray(entries))))
+        }
+
+        fun prepare(raw: String, current: HubConfig, source: String? = null): CatalogImport {
+            val parsed = parseConfigJson(raw)
+            val incoming = parsed.copy(apps = parsed.apps.map { app ->
+                val url = HubLogic.normalizeUrl(app.url, app.hostType)
+                require(app.name.isNotBlank() && httpAddress(url) != null) { "Preveri ime in URL vnosa ${app.name}." }
+                app.copy(url = url)
+            }).withServers()
+            val hasTheme = (json.parseToJsonElement(raw) as? JsonObject)?.containsKey("theme") == true
+            return CatalogImport(incoming.copy(
+                theme = if (hasTheme) incoming.theme else current.theme,
+                syncUrl = source ?: incoming.syncUrl.ifBlank { current.syncUrl }
+            ), inferredServers = incoming.servers.map { it.id }.toSet() - parsed.servers.map { it.id }.toSet())
         }
     }
 }

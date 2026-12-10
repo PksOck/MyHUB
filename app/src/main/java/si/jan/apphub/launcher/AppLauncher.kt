@@ -19,6 +19,7 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import si.jan.apphub.ShortcutLaunchActivity
+import si.jan.apphub.model.httpAddress
 import si.jan.apphub.model.AppEnvironment
 import si.jan.apphub.model.HubApp
 import si.jan.apphub.model.HubLogic
@@ -29,8 +30,8 @@ object AppLauncher {
 
     fun openApp(context: Context, app: HubApp, forceExternalBrowser: Boolean = false) {
         val normalized = HubLogic.normalizeUrl(app.url, app.hostType)
-        if (normalized.isBlank()) {
-            Toast.makeText(context, "URL ni nastavljen.", Toast.LENGTH_SHORT).show()
+        if (httpAddress(normalized) == null) {
+            Toast.makeText(context, "Preveri naslov aplikacije.", Toast.LENGTH_SHORT).show()
             return
         }
         val uri = Uri.parse(normalized)
@@ -90,7 +91,7 @@ object AppLauncher {
             val fetcher = PwaIconFetcher(context)
             val maxCount = ShortcutManagerCompat.getMaxShortcutCountPerActivity(context).coerceAtMost(4)
             val topApps = apps
-                .sortedBy { if (it.environment == AppEnvironment.PROD) 0 else 1 }
+                .sortedWith(compareByDescending<HubApp> { it.favorite }.thenByDescending { it.environment == AppEnvironment.PROD })
                 .take(maxCount)
                 .map { app ->
                     buildShortcutInfo(context, app, fetcher.loadCachedIcon(app.id, app.url))

@@ -26,6 +26,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import si.jan.apphub.model.AppEnvironment
 import si.jan.apphub.model.HostType
+import si.jan.apphub.model.HubServer
+import si.jan.apphub.model.httpAddress
+import si.jan.apphub.model.resolveAddress
 import si.jan.apphub.model.HubApp
 import si.jan.apphub.ui.theme.IbmPlexMonoFontFamily
 import si.jan.apphub.ui.theme.LocalMyHubPalette
@@ -33,17 +36,22 @@ import si.jan.apphub.ui.theme.LocalMyHubPalette
 @Composable
 fun AppEditorDialog(
     initialApp: HubApp?,
+    servers: List<HubServer>,
+    defaultServer: HubServer? = null,
     onDismiss: () -> Unit,
     onSave: (HubApp) -> Unit
 ) {
     val palette = LocalMyHubPalette.current
     var name by remember { mutableStateOf(initialApp?.name.orEmpty()) }
     var url by remember { mutableStateOf(initialApp?.url.orEmpty()) }
-    var hostType by remember { mutableStateOf(initialApp?.hostType ?: HostType.TRUENAS) }
+    var hostType by remember { mutableStateOf(initialApp?.hostType ?: defaultServer?.type ?: HostType.TRUENAS) }
     var environment by remember { mutableStateOf(initialApp?.environment ?: AppEnvironment.PROD) }
     var openExternal by remember { mutableStateOf(initialApp?.openExternalBrowser ?: false) }
 
-    val canSave = name.isNotBlank() && url.isNotBlank()
+    var serverId by remember { mutableStateOf(initialApp?.serverId ?: defaultServer?.id) }
+    val server = servers.find { it.id == serverId }
+    val resolved = resolveAddress(url, server, hostType)
+    val canSave = name.isNotBlank() && httpAddress(resolved) != null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -76,39 +84,21 @@ fun AppEditorDialog(
                     value = url,
                     onValueChange = { url = it },
                     label = { Text("URL (MagicDNS ali Web)") },
-                    placeholder = { Text("http://truenas:8082 ali https://...") },
+                    placeholder = { Text(if (server?.dns?.isNotEmpty() == true) "8082/pot ali celoten URL" else "http://truenas:8082") },
                     textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = IbmPlexMonoFontFamily),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    SuggestionChip(
-                        onClick = {
-                            url = "http://pc:"
-                            hostType = HostType.PC
-                        },
-                        label = { Text("http://pc:") }
-                    )
-                    SuggestionChip(
-                        onClick = {
-                            url = "http://truenas:"
-                            hostType = HostType.TRUENAS
-                        },
-                        label = { Text("http://truenas:") }
-                    )
-                    SuggestionChip(
-                        onClick = {
-                            url = "https://"
-                            hostType = HostType.WEB
-                        },
-                        label = { Text("https://") }
-                    )
+                if (url.isNotBlank() && url != resolved) Text(resolved, color = palette.inkMuted)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = serverId == null, onClick = { serverId = null }, label = { Text("Po naslovu") })
+                    servers.forEach { host ->
+                        FilterChip(selected = serverId == host.id, onClick = {
+                            serverId = host.id
+                            hostType = host.type
+                        }, label = { Text(host.name) })
+                    }
                 }
 
                 Text(
@@ -148,7 +138,7 @@ fun AppEditorDialog(
                     HostType.entries.forEach { option ->
                         FilterChip(
                             selected = hostType == option,
-                            onClick = { hostType = option },
+                            onClick = { hostType = option; serverId = null },
                             label = { Text(option.label) }
                         )
                     }
@@ -182,8 +172,9 @@ fun AppEditorDialog(
                 enabled = canSave,
                 onClick = {
                     val saved = (initialApp ?: HubApp(name = name, url = url)).copy(
-                        name = name,
-                        url = url,
+                        name = name.trim(),
+                        url = resolved,
+                        serverId = serverId,
                         hostType = hostType,
                         environment = environment,
                         openExternalBrowser = openExternal

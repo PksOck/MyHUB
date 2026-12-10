@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
                     viewModel.onResume()
                 }
+                LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { viewModel.onPause() }
                 HubScreen(viewModel = viewModel)
             }
         }

@@ -36,7 +36,8 @@ data class HubApp(
     val colorHex: String = "#38BDF8",
     val note: String = "",
     val openExternalBrowser: Boolean = false,
-    val favorite: Boolean = false
+    val favorite: Boolean = false,
+    val serverId: String? = null
 )
 
 @Serializable
@@ -44,7 +45,8 @@ data class HubConfig(
     val version: Int = 1,
     val syncUrl: String = "",
     val theme: ThemePreference = ThemePreference.AUTO,
-    val apps: List<HubApp> = emptyList()
+    val apps: List<HubApp> = emptyList(),
+    val servers: List<HubServer> = emptyList()
 )
 
 sealed interface ProbeStatus {
@@ -143,7 +145,8 @@ object HubLogic {
                 app.url.lowercase().contains(q) ||
                 app.note.lowercase().contains(q) ||
                 app.hostType.label.lowercase().contains(q) ||
-                app.environment.label.lowercase().contains(q)
+                app.environment.label.lowercase().contains(q) ||
+                app.environment.name.lowercase().contains(q)
             matchesHost && matchesEnv && matchesQuery
         }
     }
