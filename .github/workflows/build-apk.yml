@@ -1,9 +1,14 @@
-name: Build AppHub APK
+name: Build & Release MyHub APK
 
 on:
   push:
     branches: [ main, master ]
+    tags:
+      - 'v*'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -25,20 +30,44 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Run unit tests
-        run: ./gradlew testDebugUnitTest
+      - name: Run unit tests & lint
+        run: ./gradlew testDebugUnitTest lintDebug
 
       - name: Build Debug & Release APKs
         run: ./gradlew assembleDebug assembleRelease
 
-      - name: Upload Release APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: AppHub-release-apk
-          path: app/build/outputs/apk/release/*.apk
+      - name: Prepare versioned APK files
+        id: pkg
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then
+            VERSION="dev-${GITHUB_SHA::7}"
+          fi
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/MyHub-${VERSION}-release.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/MyHub-${VERSION}-debug.apk"
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Debug APK
+      - name: Upload Release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AppHub-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: MyHub-${{ steps.pkg.outputs.version }}-release-apk
+          path: dist/MyHub-*-release.apk
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyHub-${{ steps.pkg.outputs.version }}-debug-apk
+          path: dist/MyHub-*-debug.apk
+
+      - name: Publish GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: MyHub ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/MyHub-*-release.apk
+            dist/MyHub-*-debug.apk
+            dist/SHA256SUMS.txt
